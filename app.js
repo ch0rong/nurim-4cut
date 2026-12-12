@@ -1,30 +1,28 @@
 /**
- * 누림네컷 (NURIM 4CUT) — iPad Safari Photo Booth Kiosk Application (Pure Vanilla JS)
+ * 누림네컷 (NURIM 4CUT) — iPad Safari Fullscreen Photo Booth Kiosk (3-Step Flow)
  * ---------------------------------------------------------------------------
- * - Zero backend / GitHub Pages ready
- * - iOS Safari inline front-camera streaming + memory-safe canvas lifecycle
- * - WYSIWYG mirrored 4-cut capture + upright (unmirrored) transparent PNG frame overlay
- * - MediaPipe Tasks Vision GestureRecognizer ('Open_Palm' >= 0.6s auto-shoot trigger)
- * - High-resolution 1200x1800px (2:3) center-crop (object-fit: cover) composition
- * - Deterministic pixel-level filters (immune to iOS Safari ctx.filter quirks)
- * - QR-code-only download via Google Apps Script (GAS_WEBAPP_URL) + qrcode.js + 90s auto-reset
+ * - 1단계: 프레임 선택 (red.png / green.png / black.png)
+ * - 2단계: 100vw × 100dvh 풀스크린 전용 촬영 (손바닥 0.6초 모션 + 하단 원형 버튼 동시 지원)
+ * - 3단계: 편집(프레임·필터 즉시 전환) & 실제 Google Drive QR 다운로드 + 90초 자동 홈 복귀
+ * - 1200×1800px 고정 좌표 4컷 합성 (좌우 반전 사진 object-fit: cover + 정방향 PNG 프레임 최상단 오버레이)
  */
 
 (() => {
   'use strict';
 
   /* =========================================================================
-     1. GOOGLE APPS SCRIPT ENDPOINT & KIOSK CONSTANTS
+     1. GOOGLE APPS SCRIPT ENDPOINT & CONSTANTS
      -------------------------------------------------------------------------
      Code.gs를 웹앱으로 배포한 뒤 발급된 URL을 아래에 붙여넣으세요.
-     비워 두면 4단계에서 테스트용 더미 QR 모드로 동작합니다.
-     (현장에서는 좌측 상단 '누림네컷' 로고를 5번 연속 터치해 바로 입력할 수도 있습니다)
+     비워 두면 3단계 QR 영역에 설정 필요 안내가 표시됩니다(가짜 QR 미생성).
+     (현장에서는 상단 '누림네컷' 로고를 5번 연속 터치해 입력할 수도 있습니다)
      ========================================================================= */
   const GAS_WEBAPP_URL = ''; // 예: 'https://script.google.com/macros/s/AKfycb.../exec'
   const GAS_STORAGE_KEY = 'nurim_4cut_gas_url_v1';
 
-  const AUTO_RETURN_SECONDS = 90; // QR 표시 후 자동 홈 복귀 시간 (초)
-  const PALM_HOLD_MS = 600;       // Open_Palm 제스처 유지 기준 시간 (0.6초)
+  const AUTO_RETURN_SECONDS = 90; // QR 생성 후 자동 홈 복귀 시간 (초)
+  const COUNTDOWN_SECONDS = 3;    // 컷당 카운트다운 (초)
+  const PALM_HOLD_MS = 600;       // Open_Palm 제스처 유지 기준 (0.6초)
   const PALM_MIN_SCORE = 0.55;    // Open_Palm 최소 신뢰도
 
   const MEDIAPIPE_BUNDLE_URL =
@@ -56,14 +54,12 @@
   }
 
   /* =========================================================================
-     2. FRAME CONFIGURATION (확장 포인트)
-     -------------------------------------------------------------------------
-     `./assets/frames/` 폴더의 투명 PNG 프레임(1200x1800px)을 연결합니다.
+     2. FRAME CONFIGURATION & EXACT 4-CUT SLOTS (1200 × 1800 px)
      ========================================================================= */
   const CANVAS_WIDTH = 1200;
   const CANVAS_HEIGHT = 1800;
 
-  // 고정 2×2 사진 슬롯 좌표 (1200×1800px 기준, 각 510×680 = 정확히 3:4 세로 비율)
+  // 고정 2×2 사진 슬롯 좌표 (1px 오차 없이 정확히 적용, 각 510×680 = 3:4)
   const DEFAULT_SLOTS = [
     { x: 60, y: 80, width: 510, height: 680 },   // 1번 칸 (좌상단)
     { x: 630, y: 80, width: 510, height: 680 },  // 2번 칸 (우상단)
@@ -114,15 +110,11 @@
   ];
 
   /* =========================================================================
-     3. APPLICATION STATE & MEMORY REGISTRY
+     3. APPLICATION STATE
      ========================================================================= */
   const state = {
-    step: 'start', // 'start' | 'capture' | 'edit' | 'result'
+    step: 'start', // 'start' | 'capture' | 'result'
     selectedFrameId: FRAMES[0].id,
-    captureMode: 'palm', // 'palm' (손바닥 자동 촬영) | 'touch' (화면 터치 타이머)
-    timerSec: 3,
-    soundEnabled: true,
-    showDateStamp: true,
     filter: 'original', // 'original' | 'bright' | 'bw'
 
     // 카메라 상태
@@ -133,12 +125,11 @@
     isCapturing: false,
     captureRunId: 0,
     activeTimerHandle: null,
-    shots: [null, null, null, null], // 좌우 반전 캡처된 고해상도 Canvas 배열
-    thumbUrls: [null, null, null, null],
+    shots: [null, null, null, null],
 
-    // 결과 / 업로드 / 90초 자동 복귀 상태
-    resultPreviewUrl: null,
+    // QR 업로드 & 90초 자동 복귀 상태
     uploadRunId: 0,
+    qrState: 'idle', // 'idle' | 'loading' | 'ready' | 'unconfigured' | 'error'
     autoReturnInterval: null,
     autoReturnRemaining: AUTO_RETURN_SECONDS,
   };
@@ -151,10 +142,10 @@
   const $ = (id) => document.getElementById(id);
 
   const dom = {
+    kioskApp: $('kiosk-app'),
     screens: {
       start: $('screen-start'),
       capture: $('screen-capture'),
-      edit: $('screen-edit'),
       result: $('screen-result'),
     },
     stepPills: Array.from(document.querySelectorAll('.step-pill')),
@@ -169,59 +160,48 @@
     startFrameDesc: $('start-frame-desc'),
     btnStartShoot: $('btn-start-shoot'),
 
-    // Step 2
-    btnModePalm: $('btn-mode-palm'),
-    btnModeTouch: $('btn-mode-touch'),
-    palmStateBadge: $('palm-state-badge'),
-    touchStateBadge: $('touch-state-badge'),
-    aiStatusPill: $('ai-status-pill'),
+    // Step 2 (Fullscreen Capture)
     cameraVideo: $('camera-video'),
-    captureStatusPill: $('capture-status-pill'),
-    captureFramePill: $('capture-frame-pill'),
-    palmHud: $('palm-hud'),
-    palmHudText: $('palm-hud-text'),
+    btnBackToStart: $('btn-back-to-start'),
+    captureCutPill: $('capture-cut-pill'),
+    palmStatusPill: $('palm-status-pill'),
+    palmStatusText: $('palm-status-text'),
+    palmProgressTrack: $('palm-progress-track'),
     palmProgressFill: $('palm-progress-fill'),
     countdownOverlay: $('countdown-overlay'),
     countdownNumber: $('countdown-number'),
     countdownHint: $('countdown-hint'),
+    shotDots: Array.from(document.querySelectorAll('.shot-dot')),
+    btnShootTrigger: $('btn-shoot-trigger'),
+    shutterHint: $('shutter-hint'),
     cameraFallback: $('camera-fallback'),
     cameraErrorTitle: $('camera-error-title'),
     cameraErrorDesc: $('camera-error-desc'),
     btnRetryCamera: $('btn-retry-camera'),
     btnDemoCamera: $('btn-demo-camera'),
-    thumbSlots: Array.from(document.querySelectorAll('.thumb-slot')),
-    thumbTrayTip: $('thumb-tray-tip'),
-    timerButtons: Array.from(document.querySelectorAll('.seg-btn[data-timer]')),
-    btnSoundToggle: $('btn-sound-toggle'),
-    soundToggleLabel: $('sound-toggle-label'),
-    btnShootTrigger: $('btn-shoot-trigger'),
-    btnToEdit: $('btn-to-edit'),
-    btnRetakeAll: $('btn-retake-all'),
-    btnBackToStart: $('btn-back-to-start'),
+    btnFallbackBack: $('btn-fallback-back'),
 
-    // Step 3
+    // Step 3 (Unified Edit & QR)
     compositeCanvas: $('composite-canvas'),
-    filterButtons: Array.from(document.querySelectorAll('.filter-btn[data-filter]')),
     quickFrameRow: $('quick-frame-row'),
-    btnDateToggle: $('btn-date-toggle'),
-    dateToggleLabel: $('date-toggle-label'),
-    btnFinishEdit: $('btn-finish-edit'),
-    btnBackToCapture: $('btn-back-to-capture'),
-
-    // Step 4
-    resultImage: $('result-image'),
-    qrModeBadge: $('qr-mode-badge'),
-    qrStatusText: $('qr-status-text'),
+    filterButtons: Array.from(document.querySelectorAll('.filter-btn[data-filter]')),
+    qrStatusBadge: $('qr-status-badge'),
     qrRenderTarget: $('qr-render-target'),
     qrFallbackCanvas: $('qr-fallback-canvas'),
-    qrLoading: $('qr-loading'),
+    qrIdleOverlay: $('qr-idle-overlay'),
+    qrIdleText: $('qr-idle-text'),
+    qrLoadingOverlay: $('qr-loading-overlay'),
     qrLoadingLabel: $('qr-loading-label'),
-    qrErrorBox: $('qr-error-box'),
+    qrConfigOverlay: $('qr-config-overlay'),
+    btnOpenOperatorInline: $('btn-open-operator-inline'),
+    qrErrorOverlay: $('qr-error-overlay'),
     qrErrorMsg: $('qr-error-msg'),
     btnRetryUpload: $('btn-retry-upload'),
-    autoReturnBox: $('auto-return-box'),
+    qrGuideText: $('qr-guide-text'),
+    btnGenerateQr: $('btn-generate-qr'),
     autoReturnText: $('auto-return-text'),
     autoReturnBar: $('auto-return-bar'),
+    btnRetakeAll: $('btn-retake-all'),
     btnResetAll: $('btn-reset-all'),
 
     // Global Overlays & Operator Modal
@@ -234,7 +214,7 @@
   };
 
   /* =========================================================================
-     5. WEB AUDIO API SOUND ENGINE (외부 파일 없이 카운트다운/찰칵 효과음 구현)
+     5. WEB AUDIO API SOUND ENGINE
      ========================================================================= */
   const SoundEngine = (() => {
     let audioCtx = null;
@@ -264,7 +244,6 @@
     }
 
     function playBeep(isFinal = false) {
-      if (!state.soundEnabled) return;
       const ctx = getContext();
       if (!ctx) return;
 
@@ -285,7 +264,6 @@
     }
 
     function playPalmRecognized() {
-      if (!state.soundEnabled) return;
       const ctx = getContext();
       if (!ctx) return;
 
@@ -306,7 +284,6 @@
     }
 
     function playShutter() {
-      if (!state.soundEnabled) return;
       const ctx = getContext();
       if (!ctx) return;
 
@@ -339,7 +316,6 @@
         noise.stop(now + offsetSec + durationSec + 0.01);
       };
 
-      // 찰 + 칵 2단 기계식 셔터음
       triggerBurst(0.0, 0.045, 2200, 1.4, 0.55);
       triggerBurst(0.055, 0.06, 3600, 1.8, 0.48);
     }
@@ -361,30 +337,36 @@
     let palmStartMs = null;
     let lastSeenPalmMs = 0;
 
-    function updateStatusPill() {
-      const pill = dom.aiStatusPill;
-      if (state.captureMode !== 'palm') {
-        pill.textContent = '터치 타이머 모드 사용 중';
-        pill.className = 'ai-status-pill is-off';
-        return;
-      }
+    function updateStatusUI() {
+      const pill = dom.palmStatusPill;
+      const text = dom.palmStatusText;
+
       if (state.demoMode) {
-        pill.textContent = '샘플 모드 (터치 버튼으로 촬영)';
-        pill.className = 'ai-status-pill is-off';
+        pill.className = 'fs-palm-pill is-off';
+        text.textContent = '샘플 모드 · 하단 버튼 터치';
+        dom.palmProgressTrack.classList.add('is-hidden');
         return;
       }
+
+      if (state.isCapturing) {
+        pill.className = 'fs-palm-pill is-ready';
+        text.textContent = '📸 자동 촬영 진행 중';
+        dom.palmProgressTrack.classList.add('is-hidden');
+        return;
+      }
+
       if (status === 'loading') {
-        pill.textContent = '✋ 손바닥 AI 모델 로딩 중...';
-        pill.className = 'ai-status-pill';
+        pill.className = 'fs-palm-pill';
+        text.textContent = '✋ 손바닥 AI 로딩 중...';
       } else if (status === 'ready') {
-        pill.textContent = '✋ 손바닥 인식 대기 중 (0.6초)';
-        pill.className = 'ai-status-pill is-ready';
+        pill.className = 'fs-palm-pill is-ready';
+        text.textContent = '✋ 손바닥 인식 대기 중';
       } else if (status === 'error') {
-        pill.textContent = '손바닥 인식 불가 · 터치 촬영 사용';
-        pill.className = 'ai-status-pill is-off';
+        pill.className = 'fs-palm-pill is-off';
+        text.textContent = '터치 버튼으로 촬영하세요';
       } else {
-        pill.textContent = '✋ 손바닥 인식 준비 중...';
-        pill.className = 'ai-status-pill';
+        pill.className = 'fs-palm-pill';
+        text.textContent = '✋ 손바닥 인식 준비 중...';
       }
     }
 
@@ -392,35 +374,20 @@
       palmStartMs = null;
       lastSeenPalmMs = 0;
       dom.palmProgressFill.style.width = '0%';
-      dom.palmHud.classList.remove('is-detecting');
-      dom.palmHudText.textContent =
-        '✋ 카메라에 손바닥을 0.6초간 펴서 보여주면 자동 촬영이 시작돼요';
-    }
-
-    function updateHudVisibility() {
-      const show =
-        state.step === 'capture' &&
-        state.captureMode === 'palm' &&
-        !state.isCapturing &&
-        !state.demoMode &&
-        getCapturedCount() < 4 &&
-        status === 'ready';
-
-      dom.palmHud.classList.toggle('is-hidden', !show);
-      if (!show) resetHoldUI();
+      dom.palmProgressTrack.classList.add('is-hidden');
+      updateStatusUI();
     }
 
     async function ensureLoaded() {
       if (recognizer) {
         status = 'ready';
-        updateStatusPill();
-        updateHudVisibility();
+        updateStatusUI();
         return true;
       }
       if (initPromise) return initPromise;
 
       status = 'loading';
-      updateStatusPill();
+      updateStatusUI();
 
       initPromise = (async () => {
         try {
@@ -428,7 +395,6 @@
           const { FilesetResolver, GestureRecognizer } = vision;
           const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
 
-          // iPad GPU 우선 시도 -> 실패 시 CPU 폴백
           try {
             recognizer = await GestureRecognizer.createFromOptions(fileset, {
               baseOptions: {
@@ -453,15 +419,13 @@
           }
 
           status = 'ready';
-          updateStatusPill();
-          updateHudVisibility();
+          updateStatusUI();
           return true;
         } catch (err) {
           console.warn('[MediaPipe] GestureRecognizer 로드 실패:', err);
           status = 'error';
           initPromise = null;
-          updateStatusPill();
-          updateHudVisibility();
+          updateStatusUI();
           return false;
         }
       })();
@@ -475,47 +439,25 @@
         rafId = null;
       }
       resetHoldUI();
-      updateHudVisibility();
     }
 
     async function startLoop() {
       stopLoop();
-      updateStatusPill();
+      updateStatusUI();
 
-      if (
-        state.step !== 'capture' ||
-        state.captureMode !== 'palm' ||
-        state.isCapturing ||
-        state.demoMode ||
-        getCapturedCount() >= 4
-      ) {
+      if (state.step !== 'capture' || state.isCapturing || state.demoMode) {
         return;
       }
 
       const loaded = await ensureLoaded();
       if (!loaded) return;
 
-      // 로딩 도중 화면이나 모드가 바뀌었을 수 있으므로 재검증
-      if (
-        state.step !== 'capture' ||
-        state.captureMode !== 'palm' ||
-        state.isCapturing ||
-        state.demoMode ||
-        getCapturedCount() >= 4
-      ) {
+      if (state.step !== 'capture' || state.isCapturing || state.demoMode) {
         return;
       }
 
-      updateHudVisibility();
-
       const tick = () => {
-        if (
-          state.step !== 'capture' ||
-          state.captureMode !== 'palm' ||
-          state.isCapturing ||
-          state.demoMode ||
-          getCapturedCount() >= 4
-        ) {
+        if (state.step !== 'capture' || state.isCapturing || state.demoMode) {
           stopLoop();
           return;
         }
@@ -523,7 +465,6 @@
         const now = performance.now();
         const video = dom.cameraVideo;
 
-        // iOS Safari 성능/발열 보호를 위해 약 12fps(80ms 간격)로 추론 스로틀링
         if (
           recognizer &&
           video &&
@@ -535,7 +476,6 @@
           lastInferMs = now;
           lastVideoTime = video.currentTime;
 
-          // MediaPipe VIDEO 모드는 단조 증가(strictly increasing) 타임스탬프 필수
           const ts = Math.max(Math.floor(now), lastTimestampSent + 1);
           lastTimestampSent = ts;
 
@@ -560,21 +500,21 @@
 
               const heldMs = now - palmStartMs;
               const pct = Math.min(100, Math.round((heldMs / PALM_HOLD_MS) * 100));
-              dom.palmHud.classList.add('is-detecting');
-              dom.palmProgressFill.style.width = `${pct}%`;
-              dom.palmHudText.textContent = `✋ 손바닥 인식 중... (${(
+              dom.palmStatusPill.className = 'fs-palm-pill is-detecting';
+              dom.palmStatusText.textContent = `✋ 손바닥 인식 중 (${(
                 Math.min(heldMs, PALM_HOLD_MS) / 1000
-              ).toFixed(1)}초 / 0.6초)`;
+              ).toFixed(1)}s)`;
+              dom.palmProgressTrack.classList.remove('is-hidden');
+              dom.palmProgressFill.style.width = `${pct}%`;
 
               if (heldMs >= PALM_HOLD_MS) {
                 stopLoop();
                 SoundEngine.playPalmRecognized();
-                showToast('✋ 손바닥을 인식했어요! 4컷 자동 촬영을 시작합니다.');
+                showToast('✋ 손바닥 인식! 4컷 자동 촬영을 시작합니다.');
                 startAutoSequence();
                 return;
               }
             } else if (palmStartMs !== null && now - lastSeenPalmMs > 160) {
-              // 조명 흔들림 1~2프레임(160ms)은 유예하고, 그 이상 놓치면 초기화
               resetHoldUI();
             }
           } catch (err) {
@@ -602,18 +542,11 @@
       status = 'idle';
     }
 
-    return {
-      ensureLoaded,
-      startLoop,
-      stopLoop,
-      updateStatusPill,
-      updateHudVisibility,
-      dispose,
-    };
+    return { startLoop, stopLoop, updateStatusUI, dispose };
   })();
 
   /* =========================================================================
-     7. UTILITIES (Toast, Flash, Date, Frame Loader, Memory Helpers)
+     7. UTILITIES
      ========================================================================= */
   let toastTimeout = null;
   function showToast(message, durationMs = 2400) {
@@ -631,14 +564,6 @@
     dom.shutterFlash.classList.add('is-flashing');
   }
 
-  function getTodayFormatted() {
-    const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    return `${yyyy}.${mm}.${dd}`;
-  }
-
   function getSelectedFrame() {
     return FRAMES.find((f) => f.id === state.selectedFrameId) || FRAMES[0];
   }
@@ -647,7 +572,6 @@
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // iOS Safari GPU 캔버스 메모리 즉시 회수
     canvas.width = 0;
     canvas.height = 0;
   }
@@ -674,15 +598,17 @@
   }
 
   /* =========================================================================
-     8. NAVIGATION & STEP MANAGEMENT
+     8. 3-STEP NAVIGATION ('start' -> 'capture' -> 'result')
      ========================================================================= */
-  const STEP_ORDER = ['start', 'capture', 'edit', 'result'];
+  const STEP_ORDER = ['start', 'capture', 'result'];
 
   function goToStep(nextStep) {
     cancelActiveCapture();
     PalmGestureEngine.stopLoop();
     stopAutoReturnTimer();
     state.step = nextStep;
+
+    dom.kioskApp.classList.toggle('is-capture-fullscreen', nextStep === 'capture');
 
     Object.entries(dom.screens).forEach(([key, el]) => {
       el.classList.toggle('is-active', key === nextStep);
@@ -695,35 +621,32 @@
       pill.classList.toggle('is-done', idx < currentIdx);
     });
 
-    dom.btnHeaderReset.classList.toggle('is-hidden', nextStep === 'start');
+    dom.btnHeaderReset.classList.toggle('is-hidden', nextStep !== 'result');
 
-    if (nextStep === 'capture') {
-      updateCaptureModeUI();
-      updateCaptureFrameBadge();
-      updateThumbnailsUI();
-      updateCaptureButtonsUI();
+    if (nextStep === 'start') {
+      CameraManager.stop();
+    } else if (nextStep === 'capture') {
+      updateCaptureHUD(0);
       if (!state.demoMode && !state.stream) {
         CameraManager.start().then((ok) => {
-          if (ok && state.step === 'capture' && state.captureMode === 'palm') {
+          if (ok && state.step === 'capture') {
             PalmGestureEngine.startLoop();
           }
         });
-      } else if (state.captureMode === 'palm') {
+      } else {
         PalmGestureEngine.startLoop();
       }
-    } else if (nextStep === 'start') {
-      CameraManager.stop();
-    } else if (nextStep === 'edit') {
-      renderQuickFrameChips();
-      renderCompositePreview();
     } else if (nextStep === 'result') {
       CameraManager.stop();
-      prepareResultAndUploadQr();
+      renderQuickFrameChips();
+      updateFilterButtonsUI();
+      renderCompositePreview();
+      resetQrPanelToInitial();
     }
   }
 
   /* =========================================================================
-     9. STEP 1: FRAME SELECTION & MINI PREVIEW
+     9. STEP 1: FRAME SELECTION & PREVIEW
      ========================================================================= */
   async function renderFramePreviewToCanvas(canvas, frame) {
     const overlayImg = frame.type === 'png' ? await loadFrameImage(frame.src) : null;
@@ -741,7 +664,7 @@
     ctx.fillStyle = frame.bgColor || '#FFFFFF';
     ctx.fillRect(0, 0, frame.width, frame.height);
 
-    // 1) 4컷 사진 영역 플레이스홀더를 먼저 그림
+    // 1) 4컷 사진 칸 플레이스홀더
     frame.slots.forEach((slot, idx) => {
       const slotW = slot.width ?? slot.w;
       const slotH = slot.height ?? slot.h;
@@ -755,15 +678,11 @@
       ctx.fillText(`0${idx + 1}`, slot.x + slotW / 2, slot.y + slotH / 2);
     });
 
-    // 2) 투명 PNG 프레임을 맨 위에 정방향으로 덮어씌움
-    if (frame.type === 'png') {
-      if (overlayImg) {
-        ctx.drawImage(overlayImg, 0, 0, frame.width, frame.height);
-      } else {
-        drawMissingPngFallback(ctx, frame);
-      }
+    // 2) 선택된 투명 PNG 프레임 정방향 오버레이
+    if (overlayImg) {
+      ctx.drawImage(overlayImg, 0, 0, frame.width, frame.height);
     } else {
-      drawPastelFrameArtwork(ctx, frame, true);
+      drawMissingPngFallback(ctx, frame);
     }
 
     ctx.restore();
@@ -824,7 +743,7 @@
   }
 
   /* =========================================================================
-     10. STEP 2: iOS SAFARI CAMERA MANAGER & 4-CUT SHOOTING
+     10. STEP 2: FULLSCREEN CAMERA & 4-CUT AUTO SHOOTING
      ========================================================================= */
   const CameraManager = (() => {
     async function start() {
@@ -835,7 +754,7 @@
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         showError(
           '카메라를 사용할 수 없는 환경이에요',
-          'iPad Safari에서는 HTTPS(또는 GitHub Pages) 주소로 접속해야 전면 카메라가 동작합니다.'
+          '아이패드 Safari에서는 HTTPS(GitHub Pages 등) 주소로 접속해야 전면 카메라가 동작합니다.'
         );
         return false;
       }
@@ -880,7 +799,7 @@
           isDenied ? '카메라 권한이 거부되었어요' : '카메라를 연결할 수 없어요',
           isDenied
             ? '아이패드 설정 > Safari > 카메라 권한을 허용한 뒤 다시 시도해 주세요.'
-            : '전면 카메라가 없거나 다른 앱이 사용 중입니다. 아래 샘플 모드로 전체 기능을 테스트할 수 있어요.'
+            : '전면 카메라가 없거나 다른 앱이 사용 중입니다. 아래 샘플 모드로 테스트할 수 있어요.'
         );
         return false;
       }
@@ -931,8 +850,8 @@
       PalmGestureEngine.stopLoop();
       state.demoMode = true;
       dom.cameraFallback.classList.add('is-hidden');
-      PalmGestureEngine.updateStatusPill();
-      showToast('샘플 모드가 켜졌어요! 자동 촬영 버튼을 눌러 체험해 보세요.');
+      PalmGestureEngine.updateStatusUI();
+      showToast('샘플 모드가 켜졌어요! 하단 원형 버튼을 눌러 촬영해 보세요.');
     }
 
     /**
@@ -1024,116 +943,40 @@
     return { start, stop, enableDemoMode, captureMirroredShot };
   })();
 
-  function updateCaptureModeUI() {
-    const isPalm = state.captureMode === 'palm';
-    dom.btnModePalm.classList.toggle('is-active', isPalm);
-    dom.btnModePalm.setAttribute('aria-selected', String(isPalm));
-    dom.palmStateBadge.textContent = isPalm ? 'ON' : 'OFF';
-
-    dom.btnModeTouch.classList.toggle('is-active', !isPalm);
-    dom.btnModeTouch.setAttribute('aria-selected', String(!isPalm));
-    dom.touchStateBadge.textContent = `${state.timerSec}초`;
-
-    PalmGestureEngine.updateStatusPill();
-    PalmGestureEngine.updateHudVisibility();
-  }
-
-  function setCaptureMode(mode) {
-    state.captureMode = mode;
-    updateCaptureModeUI();
-    if (mode === 'palm' && state.step === 'capture' && !state.isCapturing && !state.demoMode) {
-      PalmGestureEngine.startLoop();
-    } else {
-      PalmGestureEngine.stopLoop();
-    }
-  }
-
-  function updateCaptureFrameBadge() {
-    dom.captureFramePill.textContent = getSelectedFrame().name;
-  }
-
   function getCapturedCount() {
     return state.shots.filter(Boolean).length;
   }
 
-  function updateCaptureButtonsUI() {
+  function updateCaptureHUD(activeIndex = -1) {
     const count = getCapturedCount();
-    const allDone = count === 4;
+    const displayCut = activeIndex >= 0 ? activeIndex + 1 : Math.min(count + 1, 4);
+    dom.captureCutPill.textContent = `${displayCut} / 4`;
 
-    if (state.isCapturing) {
-      dom.btnShootTrigger.classList.remove('is-hidden', 'btn-primary');
-      dom.btnShootTrigger.classList.add('btn-reset');
-      dom.btnShootTrigger.textContent = '촬영 취소하기';
-      dom.btnToEdit.classList.add('is-hidden');
-      dom.btnRetakeAll.classList.add('is-hidden');
-      dom.btnBackToStart.disabled = true;
-    } else if (allDone) {
-      dom.btnShootTrigger.classList.add('is-hidden');
-      dom.btnToEdit.classList.remove('is-hidden');
-      dom.btnRetakeAll.classList.remove('is-hidden');
-      dom.btnBackToStart.disabled = false;
-      dom.captureStatusPill.textContent = '4 / 4 컷 촬영 완료!';
-      dom.thumbTrayTip.textContent = '마음에 안 드는 컷을 터치하면 그 컷만 개별 재촬영돼요';
-    } else {
-      dom.btnShootTrigger.classList.remove('is-hidden', 'btn-reset');
-      dom.btnShootTrigger.classList.add('btn-primary');
-      dom.btnShootTrigger.textContent =
-        count === 0 ? '4컷 자동 촬영 시작' : `남은 ${4 - count}컷 이어 찍기`;
-      dom.btnToEdit.classList.add('is-hidden');
-      dom.btnRetakeAll.classList.toggle('is-hidden', count === 0);
-      dom.btnBackToStart.disabled = false;
-      dom.captureStatusPill.textContent = `준비 완료 · ${count} / 4 컷`;
-      dom.thumbTrayTip.textContent =
-        '촬영 후 마음에 안 드는 컷을 터치하면 그 컷만 개별 재촬영돼요';
-    }
+    dom.shotDots.forEach((dot, idx) => {
+      dot.classList.toggle('is-done', Boolean(state.shots[idx]));
+      dot.classList.toggle('is-current', idx === activeIndex);
+    });
+
+    dom.btnShootTrigger.classList.toggle('is-capturing', state.isCapturing);
+    dom.btnShootTrigger.setAttribute(
+      'aria-label',
+      state.isCapturing ? '촬영 취소' : '4컷 자동 촬영 시작'
+    );
+    dom.btnBackToStart.disabled = state.isCapturing;
+    dom.shutterHint.textContent = state.isCapturing
+      ? '촬영 중이에요! 빨간 버튼을 누르면 취소됩니다'
+      : '버튼을 터치하거나 ✋ 손바닥을 0.6초 펴면 4컷 자동 촬영이 시작돼요';
+
+    PalmGestureEngine.updateStatusUI();
   }
 
-  function updateThumbnailsUI(capturingIndex = -1) {
-    dom.thumbSlots.forEach((slotBtn, idx) => {
-      const hasShot = Boolean(state.shots[idx]);
-      const img = slotBtn.querySelector('.thumb-img');
-      const placeholder = slotBtn.querySelector('.thumb-placeholder');
-      const retakeTag = slotBtn.querySelector('.thumb-retake-tag');
-
-      slotBtn.classList.toggle('is-filled', hasShot);
-      slotBtn.classList.toggle('is-capturing', idx === capturingIndex);
-      slotBtn.disabled = state.isCapturing || !hasShot;
-
-      if (hasShot && state.thumbUrls[idx]) {
-        if (img.src !== state.thumbUrls[idx]) img.src = state.thumbUrls[idx];
-        img.classList.remove('is-hidden');
-        placeholder.classList.add('is-hidden');
-        retakeTag.classList.toggle('is-hidden', state.isCapturing);
-      } else {
-        img.removeAttribute('src');
-        img.classList.add('is-hidden');
-        placeholder.classList.remove('is-hidden');
-        retakeTag.classList.add('is-hidden');
+  function clearAllShots() {
+    for (let i = 0; i < 4; i++) {
+      if (state.shots[i]) {
+        releaseCanvasMemory(state.shots[i]);
+        state.shots[i] = null;
       }
-    });
-  }
-
-  function storeShotAt(index, shotCanvas) {
-    if (state.shots[index]) releaseCanvasMemory(state.shots[index]);
-    if (state.thumbUrls[index]) {
-      URL.revokeObjectURL(state.thumbUrls[index]);
-      state.thumbUrls[index] = null;
     }
-
-    state.shots[index] = shotCanvas;
-
-    return new Promise((resolve) => {
-      shotCanvas.toBlob(
-        (blob) => {
-          state.thumbUrls[index] = blob
-            ? URL.createObjectURL(blob)
-            : shotCanvas.toDataURL('image/jpeg', 0.78);
-          resolve();
-        },
-        'image/jpeg',
-        0.78
-      );
-    });
   }
 
   function cancelActiveCapture() {
@@ -1144,9 +987,8 @@
       state.activeTimerHandle = null;
     }
     dom.countdownOverlay.classList.add('is-hidden');
-    updateThumbnailsUI(-1);
-    updateCaptureButtonsUI();
-    if (state.step === 'capture' && state.captureMode === 'palm' && getCapturedCount() < 4) {
+    updateCaptureHUD(-1);
+    if (state.step === 'capture' && !state.demoMode) {
       PalmGestureEngine.startLoop();
     }
   }
@@ -1160,39 +1002,6 @@
     });
   }
 
-  async function runCountdownAndCapture(slotIndex, runId, isSingleRetake) {
-    if (state.captureRunId !== runId) return false;
-
-    dom.captureStatusPill.textContent = isSingleRetake
-      ? `${slotIndex + 1}번 컷 재촬영 중`
-      : `${slotIndex + 1} / 4 컷 촬영 중`;
-    dom.countdownHint.textContent = isSingleRetake
-      ? `${slotIndex + 1}번 컷을 다시 찍어요! 포즈를 잡아주세요`
-      : `${slotIndex + 1}번째 컷! 카메라를 보고 웃어주세요`;
-
-    updateThumbnailsUI(slotIndex);
-    dom.countdownOverlay.classList.remove('is-hidden');
-
-    for (let sec = state.timerSec; sec >= 1; sec--) {
-      if (state.captureRunId !== runId) return false;
-      dom.countdownNumber.textContent = String(sec);
-      SoundEngine.playBeep(sec === 1);
-      const ok = await waitWithCancel(1000, runId);
-      if (!ok) return false;
-    }
-
-    dom.countdownOverlay.classList.add('is-hidden');
-    triggerShutterFlash();
-    SoundEngine.playShutter();
-
-    const capturedCanvas = CameraManager.captureMirroredShot(slotIndex);
-    await storeShotAt(slotIndex, capturedCanvas);
-
-    if (state.captureRunId !== runId) return false;
-    updateThumbnailsUI(-1);
-    return true;
-  }
-
   async function startAutoSequence() {
     if (state.isCapturing) return;
     if (!state.demoMode && !state.stream) {
@@ -1202,18 +1011,35 @@
 
     SoundEngine.unlock();
     PalmGestureEngine.stopLoop();
+    clearAllShots();
 
     const runId = ++state.captureRunId;
     state.isCapturing = true;
-    updateCaptureButtonsUI();
+    updateCaptureHUD(0);
 
     for (let idx = 0; idx < 4; idx++) {
-      if (state.shots[idx]) continue;
-      const ok = await runCountdownAndCapture(idx, runId, false);
-      if (!ok) return;
+      if (state.captureRunId !== runId) return;
 
-      const hasMoreEmpty = state.shots.some((s) => !s);
-      if (hasMoreEmpty) {
+      updateCaptureHUD(idx);
+      dom.countdownHint.textContent = `${idx + 1}번째 컷! 카메라를 보고 웃어주세요`;
+      dom.countdownOverlay.classList.remove('is-hidden');
+
+      for (let sec = COUNTDOWN_SECONDS; sec >= 1; sec--) {
+        if (state.captureRunId !== runId) return;
+        dom.countdownNumber.textContent = String(sec);
+        SoundEngine.playBeep(sec === 1);
+        const ok = await waitWithCancel(1000, runId);
+        if (!ok) return;
+      }
+
+      dom.countdownOverlay.classList.add('is-hidden');
+      triggerShutterFlash();
+      SoundEngine.playShutter();
+
+      state.shots[idx] = CameraManager.captureMirroredShot(idx);
+      updateCaptureHUD(idx);
+
+      if (idx < 3) {
         const cont = await waitWithCancel(750, runId);
         if (!cont) return;
       }
@@ -1221,56 +1047,16 @@
 
     if (state.captureRunId !== runId) return;
     state.isCapturing = false;
-    updateThumbnailsUI(-1);
-    updateCaptureButtonsUI();
-    PalmGestureEngine.updateHudVisibility();
-    showToast('4컷 촬영 완료! 마음에 안 드는 컷을 터치하면 다시 찍을 수 있어요.');
-  }
+    updateCaptureHUD(3);
 
-  async function retakeSingleCut(slotIndex) {
-    if (state.isCapturing) return;
-    if (!state.demoMode && !state.stream) {
-      const ok = await CameraManager.start();
-      if (!ok) return;
-    }
-
-    SoundEngine.unlock();
-    PalmGestureEngine.stopLoop();
-
-    const runId = ++state.captureRunId;
-    state.isCapturing = true;
-    updateCaptureButtonsUI();
-
-    const ok = await runCountdownAndCapture(slotIndex, runId, true);
-    if (!ok) return;
-
-    state.isCapturing = false;
-    updateThumbnailsUI(-1);
-    updateCaptureButtonsUI();
-    showToast(`${slotIndex + 1}번 컷이 새로 촬영되었어요!`);
-  }
-
-  function clearAllShots() {
-    cancelActiveCapture();
-    for (let i = 0; i < 4; i++) {
-      if (state.shots[i]) {
-        releaseCanvasMemory(state.shots[i]);
-        state.shots[i] = null;
-      }
-      if (state.thumbUrls[i]) {
-        URL.revokeObjectURL(state.thumbUrls[i]);
-        state.thumbUrls[i] = null;
-      }
-    }
-    updateThumbnailsUI(-1);
-    updateCaptureButtonsUI();
-    if (state.step === 'capture' && state.captureMode === 'palm' && !state.demoMode) {
-      PalmGestureEngine.startLoop();
-    }
+    // 4컷 완료 직후 3단계(편집 & QR 통합 화면)로 자동 이동
+    const proceed = await waitWithCancel(450, runId);
+    if (!proceed) return;
+    goToStep('result');
   }
 
   /* =========================================================================
-     11. STEP 3: HIGH-RES 1200×1800 COMPOSITOR & PIXEL-LEVEL FILTERS
+     11. STEP 3: 1200×1800 COMPOSITOR & PIXEL-LEVEL FILTERS
      ========================================================================= */
   const BRIGHT_LUT_R = new Uint8ClampedArray(256);
   const BRIGHT_LUT_G = new Uint8ClampedArray(256);
@@ -1340,47 +1126,12 @@
     ctx.putImageData(imgData, x, y);
   }
 
-  function drawPastelFrameArtwork(ctx, frame, includeDate) {
-    const w = frame.width;
-    const h = frame.height;
-
-    ctx.strokeStyle = frame.borderColor || '#DDD';
-    ctx.lineWidth = 4;
-    frame.slots.forEach((slot) =>
-      ctx.strokeRect(slot.x, slot.y, slot.width ?? slot.w, slot.height ?? slot.h)
-    );
-
-    ctx.strokeStyle = frame.accentColor || '#DDD';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(24, 24, w - 48, h - 48);
-
-    ctx.fillStyle = frame.accentColor || '#DDD';
-    [w / 2 - 44, w / 2, w / 2 + 44].forEach((cx) => {
-      ctx.beginPath();
-      ctx.arc(cx, 58, 7, 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    ctx.fillStyle = frame.inkColor || '#2E2927';
-    ctx.font = '800 54px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(frame.footerTitle || '누림네컷', w / 2, 1626);
-
-    ctx.fillStyle = frame.subInkColor || '#777';
-    ctx.font = '700 24px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
-    const subtitle = includeDate
-      ? `${frame.footerSubtitle || 'NURIM 4CUT'}  ·  ${getTodayFormatted()}`
-      : frame.footerSubtitle || 'NURIM 4CUT';
-    ctx.fillText(subtitle, w / 2, 1696);
-  }
-
   function drawMissingPngFallback(ctx, frame) {
     ctx.strokeStyle = frame.accentColor || '#BEB0F5';
     ctx.lineWidth = 8;
     ctx.strokeRect(24, 24, frame.width - 48, frame.height - 48);
 
-    ctx.fillStyle = '#5C4B8A';
+    ctx.fillStyle = '#FFFFFF';
     ctx.font = '800 36px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1391,9 +1142,8 @@
 
   /**
    * 1200×1800px 최종 4컷 합성 파이프라인
-   * - 1단계: 촬영된 4컷 사진(좌우 반전 상태 유지)을 지정 좌표에 object-fit: cover 크롭 + 필터 적용
-   * - 2단계: 선택된 투명 PNG 프레임을 맨 위에 정방향(좌우 반전 없음)으로 덮어씌우기
-   *          (캐릭터·선물상자 장식이 사진 칸 테두리에 걸쳐도 사진 위로 자연스럽게 배치됨)
+   * - 1단계: 좌우 반전 촬영된 4컷 사진을 정확한 좌표에 object-fit: cover 크롭 + 필터 적용
+   * - 2단계: 선택된 투명 PNG 프레임을 맨 위에 정방향으로 덮어씌우기
    */
   async function composeFinalCanvas(targetCanvas) {
     const frame = getSelectedFrame();
@@ -1412,11 +1162,10 @@
     ctx.imageSmoothingQuality = 'high';
     ctx.clearRect(0, 0, canvasW, canvasH);
 
-    // 캔버스 배경 채우기
     ctx.fillStyle = frame.bgColor || '#FFFFFF';
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // 1) 4컷 사진(좌우 반전 상태 유지)을 정확한 좌표에 object-fit: cover 방식으로 먼저 그리기
+    // 1) 4컷 사진(좌우 반전 유지)을 정확한 좌표에 먼저 그리기
     frame.slots.forEach((slot, idx) => {
       const slotW = slot.width ?? slot.w;
       const slotH = slot.height ?? slot.h;
@@ -1437,15 +1186,11 @@
       ctx.restore();
     });
 
-    // 2) 선택된 투명 PNG 프레임을 맨 위에 정방향으로 덮어씌우기
-    if (frame.type === 'png') {
-      if (overlayImg) {
-        ctx.drawImage(overlayImg, 0, 0, canvasW, canvasH);
-      } else {
-        drawMissingPngFallback(ctx, frame);
-      }
+    // 2) 투명 PNG 프레임을 맨 위에 정방향으로 덮어씌우기
+    if (overlayImg) {
+      ctx.drawImage(overlayImg, 0, 0, canvasW, canvasH);
     } else {
-      drawPastelFrameArtwork(ctx, frame, state.showDateStamp);
+      drawMissingPngFallback(ctx, frame);
     }
 
     ctx.restore();
@@ -1476,25 +1221,26 @@
       chip.appendChild(swatch);
       chip.appendChild(text);
       chip.addEventListener('click', () => {
+        if (state.selectedFrameId === frame.id) return;
         selectFrame(frame.id);
         renderQuickFrameChips();
         renderCompositePreview();
+        onEditOptionsChanged();
       });
 
       dom.quickFrameRow.appendChild(chip);
     });
   }
 
-  /* =========================================================================
-     12. STEP 4: QR-ONLY UPLOAD (Google Apps Script) & 90s AUTO HOME RETURN
-     ========================================================================= */
-  function revokeResultPreviewUrl() {
-    if (state.resultPreviewUrl) {
-      URL.revokeObjectURL(state.resultPreviewUrl);
-      state.resultPreviewUrl = null;
-    }
+  function updateFilterButtonsUI() {
+    dom.filterButtons.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.filter === state.filter);
+    });
   }
 
+  /* =========================================================================
+     12. STEP 3: REAL GOOGLE DRIVE QR UPLOAD & 90s AUTO HOME RETURN
+     ========================================================================= */
   function clearQrDisplay() {
     dom.qrRenderTarget.innerHTML = '';
     dom.qrFallbackCanvas.classList.add('is-hidden');
@@ -1502,29 +1248,11 @@
     if (ctx) ctx.clearRect(0, 0, dom.qrFallbackCanvas.width, dom.qrFallbackCanvas.height);
   }
 
-  function renderQrCode(url) {
-    clearQrDisplay();
-
-    // 1순위: qrcode.js 라이브러리 사용
-    if (typeof window.QRCode === 'function') {
-      try {
-        new window.QRCode(dom.qrRenderTarget, {
-          text: url,
-          width: 244,
-          height: 244,
-          colorDark: '#2E2927',
-          colorLight: '#FFFFFF',
-          correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0,
-        });
-        return;
-      } catch (err) {
-        console.warn('[QRCode] qrcode.js 렌더링 실패, 내장 인코더로 폴백:', err);
-      }
-    }
-
-    // 2순위: 외부 CDN 차단/오프라인 시 내장 순수 JS ISO/IEC 18004 QR 인코더로 즉시 렌더링
-    dom.qrFallbackCanvas.classList.remove('is-hidden');
-    QRCodeFallback.drawToCanvas(dom.qrFallbackCanvas, url);
+  function hideAllQrOverlays() {
+    dom.qrIdleOverlay.classList.add('is-hidden');
+    dom.qrLoadingOverlay.classList.add('is-hidden');
+    dom.qrConfigOverlay.classList.add('is-hidden');
+    dom.qrErrorOverlay.classList.add('is-hidden');
   }
 
   function stopAutoReturnTimer() {
@@ -1557,6 +1285,70 @@
     }, 1000);
   }
 
+  function resetQrPanelToInitial(staleMessage = '') {
+    state.uploadRunId += 1;
+    stopAutoReturnTimer();
+    clearQrDisplay();
+    hideAllQrOverlays();
+
+    dom.autoReturnText.textContent = 'QR 생성 후 90초 뒤 첫 화면으로 자동 이동';
+    dom.autoReturnBar.style.width = '100%';
+    dom.btnGenerateQr.disabled = false;
+
+    const hasGasUrl = Boolean(getGasWebappUrl());
+    if (!hasGasUrl) {
+      state.qrState = 'unconfigured';
+      dom.qrConfigOverlay.classList.remove('is-hidden');
+      dom.qrStatusBadge.className = 'qr-status-badge is-warn';
+      dom.qrStatusBadge.textContent = '연동 설정 필요';
+      dom.qrGuideText.textContent =
+        '구글 드라이브 연동 URL(GAS_WEBAPP_URL) 설정이 필요합니다. 상단 로고를 5번 연속 터치하거나 왼쪽 버튼으로 URL을 입력해 주세요.';
+      dom.btnGenerateQr.textContent = '연동 URL 설정하기';
+      return;
+    }
+
+    state.qrState = 'idle';
+    dom.qrIdleOverlay.classList.remove('is-hidden');
+    dom.qrIdleText.innerHTML =
+      staleMessage || '프레임·필터를 고른 뒤<br /><strong>QR코드 만들기</strong>를 눌러주세요';
+    dom.qrStatusBadge.className = 'qr-status-badge';
+    dom.qrStatusBadge.textContent = '발급 대기';
+    dom.qrGuideText.textContent =
+      '프레임과 필터를 확정하고 아래 버튼을 누르면 휴대폰으로 바로 저장할 수 있는 QR코드가 생성돼요.';
+    dom.btnGenerateQr.textContent = staleMessage ? '새 QR코드 만들기' : 'QR코드 만들기';
+  }
+
+  function onEditOptionsChanged() {
+    if (state.qrState === 'ready' || state.qrState === 'loading' || state.qrState === 'error') {
+      resetQrPanelToInitial(
+        '프레임·필터가 변경되었어요.<br /><strong>새 QR코드 만들기</strong>를 눌러주세요'
+      );
+    }
+  }
+
+  function renderQrCode(url) {
+    clearQrDisplay();
+
+    if (typeof window.QRCode === 'function') {
+      try {
+        new window.QRCode(dom.qrRenderTarget, {
+          text: url,
+          width: 210,
+          height: 210,
+          colorDark: '#2E2927',
+          colorLight: '#FFFFFF',
+          correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0,
+        });
+        return;
+      } catch (err) {
+        console.warn('[QRCode] qrcode.js 렌더링 실패, 내장 인코더로 폴백:', err);
+      }
+    }
+
+    dom.qrFallbackCanvas.classList.remove('is-hidden');
+    QRCodeFallback.drawToCanvas(dom.qrFallbackCanvas, url);
+  }
+
   function buildFileName() {
     const now = new Date();
     const stamp = [
@@ -1572,31 +1364,18 @@
   }
 
   /**
-   * Google Apps Script 웹앱(GAS_WEBAPP_URL)으로 완성 이미지 Base64 POST 전송
-   * - GAS는 CORS Preflight(OPTIONS)를 지원하지 않으므로
-   *   Content-Type을 'text/plain;charset=utf-8'로 전송(Simple Request)합니다.
+   * Google Apps Script(Code.gs)로 완성된 1200×1800 이미지 POST 업로드
+   * - 반환된 https://drive.google.com/uc?export=download&id=... 링크를 그대로 QR로 생성
    */
   async function uploadToGoogleAppsScript(dataUrl) {
     const endpoint = getGasWebappUrl();
-    const fileName = buildFileName();
-
-    // GAS_WEBAPP_URL이 비어 있을 때: 테스트 더미 모드
     if (!endpoint) {
-      await new Promise((r) => setTimeout(r, 550));
-      const dummyId = Math.random().toString(36).slice(2, 9).toUpperCase();
-      const base =
-        window.location.href && /^https?:\/\//i.test(window.location.href)
-          ? window.location.href.split('#')[0].split('?')[0]
-          : 'https://nurim-4cut.github.io/';
-      return {
-        isDummy: true,
-        qrUrl: `${base}?nurim_demo=${dummyId}`,
-      };
+      throw new Error('구글 드라이브 연동 URL(GAS_WEBAPP_URL) 설정이 필요합니다.');
     }
 
     const base64Body = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
     const payload = {
-      fileName,
+      fileName: buildFileName(),
       mimeType: 'image/jpeg',
       imageBase64: base64Body,
     };
@@ -1619,132 +1398,109 @@
       throw new Error((json && json.error) || 'Google Drive 업로드 실패');
     }
 
-    const qrUrl = json.qrUrl || json.downloadUrl || json.viewUrl;
-    if (!qrUrl) {
-      throw new Error('응답에 다운로드 링크가 포함되어 있지 않습니다.');
+    const downloadUrl =
+      json.downloadUrl ||
+      json.qrUrl ||
+      (json.fileId ? `https://drive.google.com/uc?export=download&id=${json.fileId}` : '');
+
+    if (!downloadUrl) {
+      throw new Error('응답에 Google Drive 다운로드 URL이 없습니다.');
     }
 
-    return {
-      isDummy: false,
-      qrUrl,
-    };
+    return downloadUrl;
   }
 
-  async function prepareResultAndUploadQr() {
-    const runId = ++state.uploadRunId;
-    stopAutoReturnTimer();
-    revokeResultPreviewUrl();
-    clearQrDisplay();
+  async function generateRealQrCode() {
+    // GAS_WEBAPP_URL 미설정 시 가짜 QR 대신 명확한 설정 필요 안내 표시
+    if (!getGasWebappUrl()) {
+      resetQrPanelToInitial();
+      showToast('구글 드라이브 연동 URL(GAS_WEBAPP_URL) 설정이 필요합니다.');
+      openOperatorModal();
+      return;
+    }
 
-    dom.qrLoading.classList.remove('is-hidden');
-    dom.qrErrorBox.classList.add('is-hidden');
+    const runId = ++state.uploadRunId;
+    state.qrState = 'loading';
+    stopAutoReturnTimer();
+    clearQrDisplay();
+    hideAllQrOverlays();
+
+    dom.qrLoadingOverlay.classList.remove('is-hidden');
     dom.qrLoadingLabel.textContent = '1200×1800 이미지 합성 중...';
-    dom.qrModeBadge.textContent = '전송 중';
-    dom.qrModeBadge.classList.remove('is-live');
-    dom.qrStatusText.textContent = '완성된 누림네컷을 클라우드로 전송하고 있어요...';
-    dom.autoReturnText.textContent = 'QR코드가 생성되면 90초 카운트다운이 시작됩니다';
-    dom.autoReturnBar.style.width = '100%';
+    dom.qrStatusBadge.className = 'qr-status-badge';
+    dom.qrStatusBadge.textContent = '업로드 중';
+    dom.btnGenerateQr.disabled = true;
+    dom.btnGenerateQr.textContent = 'QR 생성 중...';
 
     await composeFinalCanvas(dom.compositeCanvas);
     if (runId !== state.uploadRunId) return;
 
-    // 좌측 미리보기 이미지 바인딩 (Blob URL로 메모리 효율화)
     let dataUrl = '';
     try {
       dataUrl = dom.compositeCanvas.toDataURL('image/jpeg', 0.92);
     } catch (err) {
       console.error('[Export] 캔버스 Base64 변환 실패:', err);
-      dom.qrLoading.classList.add('is-hidden');
-      dom.qrErrorBox.classList.remove('is-hidden');
+      state.qrState = 'error';
+      hideAllQrOverlays();
+      dom.qrErrorOverlay.classList.remove('is-hidden');
       dom.qrErrorMsg.textContent =
-        '로컬 file:// 보안 제한으로 변환할 수 없습니다. 로컬 서버 또는 GitHub Pages에서 열어주세요.';
+        '로컬 file:// 환경에서는 내보낼 수 없습니다. GitHub Pages(HTTPS)에서 실행해 주세요.';
+      dom.qrStatusBadge.className = 'qr-status-badge is-error';
+      dom.qrStatusBadge.textContent = '변환 오류';
+      dom.btnGenerateQr.disabled = false;
+      dom.btnGenerateQr.textContent = 'QR코드 다시 만들기';
       return;
     }
 
-    dom.compositeCanvas.toBlob(
-      (blob) => {
-        if (runId !== state.uploadRunId) return;
-        if (blob) {
-          state.resultPreviewUrl = URL.createObjectURL(blob);
-          dom.resultImage.src = state.resultPreviewUrl;
-        } else {
-          dom.resultImage.src = dataUrl;
-        }
-      },
-      'image/jpeg',
-      0.9
-    );
-
-    const hasGasUrl = Boolean(getGasWebappUrl());
-    dom.qrLoadingLabel.textContent = hasGasUrl
-      ? 'Google Drive 업로드 중...'
-      : '테스트용 더미 QR 생성 중...';
+    dom.qrLoadingLabel.textContent = '구글 드라이브 업로드 중...';
 
     try {
-      const { isDummy, qrUrl } = await uploadToGoogleAppsScript(dataUrl);
+      const downloadUrl = await uploadToGoogleAppsScript(dataUrl);
       if (runId !== state.uploadRunId) return;
 
-      renderQrCode(qrUrl);
-      dom.qrLoading.classList.add('is-hidden');
+      renderQrCode(downloadUrl);
+      hideAllQrOverlays();
+      state.qrState = 'ready';
 
-      if (isDummy) {
-        dom.qrModeBadge.textContent = '테스트 더미 모드';
-        dom.qrModeBadge.classList.remove('is-live');
-        dom.qrStatusText.textContent =
-          'GAS_WEBAPP_URL이 비어 있어 테스트 QR이 표시되었습니다. (상단 ‘누림네컷’ 로고 5회 탭 또는 app.js에서 URL을 설정하세요)';
-      } else {
-        dom.qrModeBadge.textContent = 'Google Drive 연동 완료';
-        dom.qrModeBadge.classList.add('is-live');
-        dom.qrStatusText.textContent =
-          '스마트폰 기본 카메라로 QR코드를 비추면 방금 찍은 누림네컷을 바로 저장할 수 있어요!';
-      }
+      dom.qrStatusBadge.className = 'qr-status-badge is-live';
+      dom.qrStatusBadge.textContent = '다운로드 준비 완료';
+      dom.qrGuideText.textContent =
+        '휴대폰 기본 카메라로 QR코드를 스캔하면 방금 찍은 누림네컷을 바로 저장할 수 있어요!';
+      dom.btnGenerateQr.disabled = false;
+      dom.btnGenerateQr.textContent = 'QR코드 다시 만들기';
 
-      // QR코드가 화면에 표시된 순간부터 90초 자동 복귀 타이머 시작
+      // QR코드가 표시된 순간부터 90초 자동 홈 복귀 시작
       startAutoReturnTimer();
     } catch (err) {
       if (runId !== state.uploadRunId) return;
       console.error('[GAS Upload Error]', err);
-      dom.qrLoading.classList.add('is-hidden');
-      dom.qrErrorBox.classList.remove('is-hidden');
-      dom.qrModeBadge.textContent = '전송 오류';
+      state.qrState = 'error';
+      hideAllQrOverlays();
+      dom.qrErrorOverlay.classList.remove('is-hidden');
       dom.qrErrorMsg.textContent = `업로드 실패: ${err.message}`;
-      dom.qrStatusText.textContent = '네트워크 상태 또는 GAS_WEBAPP_URL 배포 권한을 확인해 주세요.';
+      dom.qrStatusBadge.className = 'qr-status-badge is-error';
+      dom.qrStatusBadge.textContent = '업로드 실패';
+      dom.btnGenerateQr.disabled = false;
+      dom.btnGenerateQr.textContent = 'QR코드 다시 만들기';
     }
   }
 
   /* =========================================================================
-     13. CLEAN SESSION RESET (촬영 데이터 & 메모리 완전 초기화 후 홈 복귀)
+     13. SESSION RESET (90초 자동 복귀 및 완료 버튼)
      ========================================================================= */
-  function resetSession(toastMessage = '촬영 데이터가 깔끔하게 초기화되었어요.') {
+  function resetSession(toastMessage = '첫 화면으로 돌아왔어요.') {
     state.uploadRunId += 1;
     stopAutoReturnTimer();
     cancelActiveCapture();
     PalmGestureEngine.stopLoop();
     clearAllShots();
-    revokeResultPreviewUrl();
     clearQrDisplay();
 
-    dom.resultImage.removeAttribute('src');
     const compCtx = dom.compositeCanvas.getContext('2d');
     if (compCtx) compCtx.clearRect(0, 0, dom.compositeCanvas.width, dom.compositeCanvas.height);
 
-    // 기본 상태 복원
     state.filter = 'original';
-    state.timerSec = 3;
-    state.showDateStamp = true;
-    state.captureMode = 'palm';
-
-    dom.filterButtons.forEach((b) =>
-      b.classList.toggle('is-active', b.dataset.filter === 'original')
-    );
-    dom.timerButtons.forEach((b) => {
-      const active = Number(b.dataset.timer) === 3;
-      b.classList.toggle('is-active', active);
-      b.setAttribute('aria-checked', String(active));
-    });
-    dom.btnDateToggle.classList.add('is-on');
-    dom.btnDateToggle.setAttribute('aria-pressed', 'true');
-    dom.dateToggleLabel.textContent = '표시';
+    updateFilterButtonsUI();
 
     goToStep('start');
     if (toastMessage) showToast(toastMessage);
@@ -1860,7 +1616,9 @@
 
       const codewords = [];
       for (let i = 0; i < Math.max(g1D, g2D); i++) {
-        for (let b = 0; b < dBlocks.length; b++) if (i < dBlocks[b].length) codewords.push(dBlocks[b][i]);
+        for (let b = 0; b < dBlocks.length; b++) {
+          if (i < dBlocks[b].length) codewords.push(dBlocks[b][i]);
+        }
       }
       for (let i = 0; i < ecPerBlock; i++) {
         for (let b = 0; b < eBlocks.length; b++) codewords.push(eBlocks[b][i]);
@@ -1948,7 +1706,6 @@
         up = !up;
       }
 
-      // Mask 0 적용 + Format Info 기록 (ECC Level L = 01)
       const mask = 0;
       for (let r = 0; r < size; r++) {
         for (let c = 0; c < size; c++) {
@@ -1975,7 +1732,7 @@
       const { size, grid } = createMatrix(text);
       const quiet = 4;
       const total = size + quiet * 2;
-      const scale = Math.max(4, Math.floor(260 / total));
+      const scale = Math.max(4, Math.floor(220 / total));
 
       canvas.width = total * scale;
       canvas.height = total * scale;
@@ -2027,113 +1784,66 @@
 
     dom.btnHeaderReset.addEventListener('click', () => resetSession());
 
-    // Step 1 -> Step 2 (최초 터치 시 Web Audio 잠금 해제)
+    // Step 1 -> Step 2 (풀스크린 촬영)
     dom.btnStartShoot.addEventListener('click', () => {
       SoundEngine.unlock();
+      clearAllShots();
       goToStep('capture');
     });
 
-    // Step 2: 상단 모드 전환 (손바닥 자동 촬영 <-> 화면 터치 타이머)
-    dom.btnModePalm.addEventListener('click', () => {
-      setCaptureMode('palm');
-      showToast('✋ 손바닥 자동 촬영 모드가 켜졌어요.');
+    // Step 2: 뒤로가기 / 원형 촬영 버튼 / 카메라 폴백
+    dom.btnBackToStart.addEventListener('click', () => {
+      clearAllShots();
+      goToStep('start');
     });
-    dom.btnModeTouch.addEventListener('click', () => {
-      setCaptureMode('touch');
-      showToast('👆 화면 터치 타이머 모드로 전환되었어요.');
-    });
-
-    // Step 2: 카메라 오류 폴백
-    dom.btnRetryCamera.addEventListener('click', () => {
-      CameraManager.start().then((ok) => {
-        if (ok && state.captureMode === 'palm') PalmGestureEngine.startLoop();
-      });
-    });
-    dom.btnDemoCamera.addEventListener('click', () => CameraManager.enableDemoMode());
-
-    // Step 2: 타이머 (3초 / 5초)
-    dom.timerButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (state.isCapturing) return;
-        state.timerSec = Number(btn.dataset.timer);
-        dom.timerButtons.forEach((b) => {
-          const active = b === btn;
-          b.classList.toggle('is-active', active);
-          b.setAttribute('aria-checked', String(active));
-        });
-        updateCaptureModeUI();
-      });
+    dom.btnFallbackBack.addEventListener('click', () => {
+      clearAllShots();
+      goToStep('start');
     });
 
-    // Step 2: 효과음 토글
-    dom.btnSoundToggle.addEventListener('click', () => {
-      state.soundEnabled = !state.soundEnabled;
-      dom.btnSoundToggle.classList.toggle('is-on', state.soundEnabled);
-      dom.btnSoundToggle.setAttribute('aria-pressed', String(state.soundEnabled));
-      dom.soundToggleLabel.textContent = state.soundEnabled ? '효과음 켜짐' : '효과음 꺼짐';
-      if (state.soundEnabled) {
-        SoundEngine.unlock();
-        SoundEngine.playBeep(false);
-      }
-    });
-
-    // Step 2: 촬영 시작 / 취소
     dom.btnShootTrigger.addEventListener('click', () => {
       if (state.isCapturing) {
         cancelActiveCapture();
+        clearAllShots();
+        updateCaptureHUD(0);
         showToast('촬영이 취소되었어요.');
       } else {
         startAutoSequence();
       }
     });
 
-    // Step 2: 하단 썸네일 터치 시 개별 재촬영
-    dom.thumbSlots.forEach((slotBtn) => {
-      slotBtn.addEventListener('click', () => {
-        const idx = Number(slotBtn.dataset.index);
-        if (!state.shots[idx] || state.isCapturing) return;
-        retakeSingleCut(idx);
+    dom.btnRetryCamera.addEventListener('click', () => {
+      CameraManager.start().then((ok) => {
+        if (ok && state.step === 'capture') PalmGestureEngine.startLoop();
       });
     });
+    dom.btnDemoCamera.addEventListener('click', () => CameraManager.enableDemoMode());
+
+    // Step 3: 필터 즉시 전환
+    dom.filterButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextFilter = btn.dataset.filter;
+        if (state.filter === nextFilter) return;
+        state.filter = nextFilter;
+        updateFilterButtonsUI();
+        renderCompositePreview();
+        onEditOptionsChanged();
+      });
+    });
+
+    // Step 3: QR코드 만들기 / 재시도 / 설정 열기 / 다시 찍기 / 완료
+    dom.btnGenerateQr.addEventListener('click', () => generateRealQrCode());
+    dom.btnRetryUpload.addEventListener('click', () => generateRealQrCode());
+    dom.btnOpenOperatorInline.addEventListener('click', () => openOperatorModal());
 
     dom.btnRetakeAll.addEventListener('click', () => {
       clearAllShots();
-      showToast('4컷을 모두 비웠어요. 다시 촬영해 보세요!');
+      goToStep('capture');
     });
 
-    dom.btnToEdit.addEventListener('click', () => {
-      if (getCapturedCount() < 4) {
-        showToast('4컷을 모두 촬영한 뒤 다음으로 이동할 수 있어요.');
-        return;
-      }
-      goToStep('edit');
-    });
-
-    dom.btnBackToStart.addEventListener('click', () => goToStep('start'));
-
-    // Step 3: 필터 & 날짜 스탬프
-    dom.filterButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.filter = btn.dataset.filter;
-        dom.filterButtons.forEach((b) => b.classList.toggle('is-active', b === btn));
-        renderCompositePreview();
-      });
-    });
-
-    dom.btnDateToggle.addEventListener('click', () => {
-      state.showDateStamp = !state.showDateStamp;
-      dom.btnDateToggle.classList.toggle('is-on', state.showDateStamp);
-      dom.btnDateToggle.setAttribute('aria-pressed', String(state.showDateStamp));
-      dom.dateToggleLabel.textContent = state.showDateStamp ? '표시' : '숨김';
-      renderCompositePreview();
-    });
-
-    dom.btnFinishEdit.addEventListener('click', () => goToStep('result'));
-    dom.btnBackToCapture.addEventListener('click', () => goToStep('capture'));
-
-    // Step 4: 재전송 & 완료(처음으로)
-    dom.btnRetryUpload.addEventListener('click', () => prepareResultAndUploadQr());
-    dom.btnResetAll.addEventListener('click', () => resetSession('이용해 주셔서 감사합니다!'));
+    dom.btnResetAll.addEventListener('click', () =>
+      resetSession('이용해 주셔서 감사합니다!')
+    );
 
     // 운영자 모달
     dom.btnCloseOperator.addEventListener('click', closeOperatorModal);
@@ -2145,11 +1855,11 @@
       closeOperatorModal();
       showToast('GAS_WEBAPP_URL이 저장되었어요.');
       if (state.step === 'result') {
-        prepareResultAndUploadQr();
+        resetQrPanelToInitial();
       }
     });
 
-    // iOS Safari 탭 전환 / 백그라운드 시 카메라 및 AI 루프 누수 방지
+    // iOS Safari 백그라운드 전환 시 카메라·AI 리소스 안전 정리
     window.addEventListener('pagehide', () => {
       stopAutoReturnTimer();
       PalmGestureEngine.dispose();
@@ -2163,7 +1873,7 @@
         CameraManager.stop();
       } else if (state.step === 'capture' && !state.demoMode) {
         CameraManager.start().then((ok) => {
-          if (ok && state.captureMode === 'palm') PalmGestureEngine.startLoop();
+          if (ok && state.step === 'capture') PalmGestureEngine.startLoop();
         });
       }
     });
@@ -2176,7 +1886,7 @@
      16. BOOTSTRAP
      ========================================================================= */
   function init() {
-    FRAMES.filter((f) => f.type === 'png' && f.src).forEach((f) => loadFrameImage(f.src));
+    FRAMES.forEach((f) => loadFrameImage(f.src));
     renderFrameCards();
     selectFrame(state.selectedFrameId);
     bindEvents();

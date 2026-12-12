@@ -3,23 +3,20 @@
  * 누림네컷 (NURIM 4CUT) — Google Apps Script 백엔드 (Code.gs)
  * ============================================================================
  * [배포 방법]
- * 1. https://script.google.com 에 접속해 새 프로젝트를 만들고 이 코드를 붙여넣습니다.
- * 2. (선택) 사진을 저장할 Google Drive 폴더 ID를 DRIVE_FOLDER_ID에 입력합니다.
- *    비워 두면 내 드라이브 최상위에 '누림네컷_업로드' 폴더가 자동 생성됩니다.
+ * 1. https://script.google.com 에서 새 프로젝트를 만들고 이 코드를 붙여넣습니다.
+ * 2. (선택) 저장할 Google Drive 폴더 ID를 DRIVE_FOLDER_ID에 입력합니다.
+ *    비워 두면 내 드라이브에 '누림네컷_업로드' 폴더가 자동 생성됩니다.
  * 3. 우측 상단 [배포] > [새 배포] > 유형: [웹 앱] 선택
  *    - 다음 사용자 권한으로 실행: 나 (Me)
  *    - 액세스 권한이 있는 사용자: 모든 사용자 (Anyone)
- * 4. 권한 승인 후 발급된 웹 앱 URL (https://script.google.com/macros/s/.../exec)을
- *    app.js의 GAS_WEBAPP_URL 상수(또는 화면 로고 5회 탭 운영자 설정)에 입력합니다.
+ * 4. 발급된 웹 앱 URL (https://script.google.com/macros/s/.../exec)을
+ *    app.js의 GAS_WEBAPP_URL 또는 화면 상단 로고 5회 탭 운영자 설정에 입력합니다.
  * ============================================================================
  */
 
-// 저장할 Google Drive 폴더 ID (비워 두면 AUTO_FOLDER_NAME 폴더를 자동 생성/사용)
+// 사진을 저장할 Google Drive 폴더 ID (비워 두면 AUTO_FOLDER_NAME 폴더를 자동 생성/사용)
 var DRIVE_FOLDER_ID = '';
 var AUTO_FOLDER_NAME = '누림네컷_업로드';
-
-// QR에 연결할 링크 형태: 'download' (바로 다운로드) 또는 'view' (구글 드라이브 미리보기)
-var QR_LINK_MODE = 'download';
 
 /**
  * 배포 상태 확인용 GET 엔드포인트
@@ -34,8 +31,8 @@ function doGet() {
 }
 
 /**
- * 프론트엔드(app.js)에서 전송한 Base64 이미지를 Google Drive에 저장하고
- * 스마트폰 QR 다운로드 링크를 JSON으로 반환하는 POST 엔드포인트
+ * 프론트엔드(app.js)에서 전송한 Base64 이미지를 Google Drive에 업로드하고
+ * 링크 공유 권한 설정 후 직접 다운로드 URL을 반환하는 POST 엔드포인트
  */
 function doPost(e) {
   try {
@@ -55,7 +52,7 @@ function doPost(e) {
       });
     }
 
-    // data:image/...;base64, 접두어가 포함되어 있다면 안전하게 제거
+    // data:image/...;base64, 접두어 제거
     var base64Data = rawBase64.indexOf(',') > -1 ? rawBase64.split(',')[1] : rawBase64;
     var mimeType = body.mimeType || 'image/jpeg';
     var ext = mimeType === 'image/png' ? 'png' : 'jpg';
@@ -67,21 +64,18 @@ function doPost(e) {
     var folder = getOrCreateTargetFolder();
     var file = folder.createFile(blob);
 
-    // 체험객이 구글 로그인 없이 QR 스캔만으로 바로 다운로드할 수 있도록 링크 공유 허용
+    // 로그인 없이 링크만으로 바로 다운로드 가능하도록 공유 권한 설정
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
     var fileId = file.getId();
     var downloadUrl = 'https://drive.google.com/uc?export=download&id=' + fileId;
-    var viewUrl = 'https://drive.google.com/file/d/' + fileId + '/view?usp=sharing';
-    var qrUrl = QR_LINK_MODE === 'view' ? viewUrl : downloadUrl;
 
     return buildJsonResponse({
       ok: true,
       fileId: fileId,
       fileName: fileName,
       downloadUrl: downloadUrl,
-      viewUrl: viewUrl,
-      qrUrl: qrUrl,
+      qrUrl: downloadUrl,
     });
   } catch (err) {
     return buildJsonResponse({
@@ -106,14 +100,14 @@ function getOrCreateTargetFolder() {
 }
 
 /**
- * 파일명 안전화 (경로 문자 등 제거)
+ * 파일명 안전화 (허용 문자 외 언더스코어 치환)
  */
 function sanitizeFileName(name) {
   return String(name).replace(/[^a-zA-Z0-9가-힣._-]/g, '_').slice(0, 120);
 }
 
 /**
- * JSON 응답 헬퍼
+ * JSON 응답 생성 헬퍼
  */
 function buildJsonResponse(obj) {
   return ContentService
@@ -122,8 +116,8 @@ function buildJsonResponse(obj) {
 }
 
 /**
- * (선택 기능) 행사 종료 후 개인정보 보호를 위한 24시간 경과 사진 자동 휴지통 이동 함수
- * - Apps Script 좌측 [트리거] 메뉴에서 하루 1회 시간 기반 트리거로 등록해 사용할 수 있습니다.
+ * (선택 기능) 24시간이 지난 행사 사진을 자동으로 휴지통으로 정리
+ * - Apps Script [트리거]에서 하루 1회 시간 기반 트리거로 등록 가능
  */
 function cleanupOldPhotos() {
   var folder = getOrCreateTargetFolder();
