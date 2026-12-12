@@ -894,12 +894,12 @@ input {
 }
 
 /* ==========================================================================
-   STEP 3: Unified Edit (Frame + Filter) & QR Code Panel
+   STEP 3: Unified Edit (Frame + Filter) & QR Code Panel (Left 6 : Right 4)
    ========================================================================== */
 .result-unified-layout {
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(360px, 1.08fr);
-  gap: var(--gap-lg);
+  grid-template-columns: minmax(0, 6fr) minmax(0, 4fr);
+  gap: 16px;
   height: 100%;
   min-height: 0;
 }
@@ -908,22 +908,26 @@ input {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   min-height: 0;
 }
 
 .composite-stage {
   width: 100%;
   height: 100%;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--bg-stage);
   border: 2px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  padding: 18px;
+  padding: 10px;
+  overflow: hidden;
 }
 
 #composite-canvas {
+  display: block;
   max-width: 100%;
   max-height: 100%;
   width: auto;
@@ -937,7 +941,8 @@ input {
 .result-control-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -945,27 +950,32 @@ input {
 
 .compact-card {
   flex: 0 0 auto;
+  padding: 12px 14px;
 }
 
 /* 1) 프레임 다시 고르기 */
 .quick-frame-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .quick-frame-chip {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 10px;
+  gap: 5px;
+  min-height: 54px;
+  padding: 7px 6px;
   border-radius: var(--radius-sm);
   border: 2.5px solid var(--border-subtle);
   background: var(--bg-canvas);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+  word-break: keep-all;
   cursor: pointer;
 }
 
@@ -975,8 +985,8 @@ input {
 }
 
 .chip-swatch {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   border: 1.5px solid rgba(0, 0, 0, 0.18);
   flex: 0 0 auto;
@@ -986,16 +996,17 @@ input {
 .filter-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .filter-btn {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 8px 10px;
+  gap: 5px;
+  min-height: 52px;
+  padding: 7px 6px;
   border-radius: var(--radius-sm);
   border: 2.5px solid var(--border-subtle);
   background: var(--bg-canvas);
@@ -1008,8 +1019,8 @@ input {
 }
 
 .filter-swatch {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   border: 2px solid var(--border-strong);
   flex: 0 0 auto;
@@ -1028,35 +1039,37 @@ input {
 }
 
 .filter-name {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--ink-primary);
 }
 
-/* 3) QR코드 발급 영역 */
+/* 3) QR코드 발급 영역 (우측 40% 패널 최적화 세로 배치) */
 .qr-panel-card {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding: 12px 14px;
 }
 
 .qr-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .qr-status-badge {
-  padding: 4px 12px;
+  padding: 3px 10px;
   border-radius: var(--radius-pill);
   background: var(--bg-soft);
   border: 1.5px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 .qr-status-badge.is-live {
@@ -1080,17 +1093,18 @@ input {
 .qr-body-row {
   flex: 1 1 auto;
   min-height: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
+  justify-content: center;
+  gap: 10px;
 }
 
 .qr-stage-box {
   position: relative;
-  width: clamp(190px, 24vh, 232px);
-  height: clamp(190px, 24vh, 232px);
-  padding: 12px;
+  width: clamp(148px, 21vh, 196px);
+  height: clamp(148px, 21vh, 196px);
+  padding: 10px;
   border-radius: var(--radius-md);
   border: 3px solid var(--pastel-pink-border);
   background: #ffffff;
@@ -1098,6 +1112,7 @@ input {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  flex: 0 0 auto;
 }
 
 .qr-render-target {
@@ -1125,14 +1140,15 @@ input {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 14px;
+  gap: 6px;
+  padding: 10px;
   text-align: center;
   background: rgba(255, 255, 255, 0.97);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--ink-primary);
+  word-break: keep-all;
 }
 
 .qr-overlay p {
@@ -1140,7 +1156,7 @@ input {
 }
 
 .qr-overlay-icon {
-  font-size: 28px;
+  font-size: 24px;
   line-height: 1;
 }
 
@@ -1149,7 +1165,7 @@ input {
 }
 
 .qr-config-msg {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   color: #6B4F0E;
 }
@@ -1160,8 +1176,8 @@ input {
 }
 
 .qr-spinner {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   border: 4px solid var(--pastel-pink-tint);
   border-top-color: var(--pastel-pink-border);
@@ -1175,40 +1191,49 @@ input {
 }
 
 .qr-action-col {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 
 .qr-guide-text {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--ink-secondary);
+  text-align: center;
+  word-break: keep-all;
+}
+
+.qr-action-col .btn-lg {
+  min-height: 48px;
+  font-size: 15px;
 }
 
 /* 90초 자동 홈 복귀 카운트다운 */
 .auto-return-box {
-  padding: 10px 12px;
+  padding: 8px 10px;
   background: var(--bg-canvas);
   border: 2px solid var(--border-subtle);
   border-radius: var(--radius-sm);
 }
 
 .auto-return-text-row {
-  margin-bottom: 6px;
+  margin-bottom: 5px;
+  text-align: center;
 }
 
 .auto-return-label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   color: var(--ink-primary);
 }
 
 .auto-return-track {
   width: 100%;
-  height: 8px;
+  height: 7px;
   border-radius: var(--radius-pill);
   background: var(--bg-soft);
   border: 1.5px solid var(--border-subtle);
@@ -1226,8 +1251,14 @@ input {
 .result-bottom-actions {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: 1fr 1.3fr;
-  gap: 10px;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 8px;
+}
+
+.result-bottom-actions .btn-md {
+  min-height: 48px;
+  padding: 0 12px;
+  font-size: 14px;
 }
 
 /* ==========================================================================
@@ -1352,6 +1383,7 @@ input {
 
 /* ==========================================================================
    iPad Portrait & Narrow Screen Responsive Layout
+   - 3단계(result-unified-layout)는 아이패드 세로에서도 좌측(6) 사진 · 우측(4) 메뉴 유지
    ========================================================================== */
 @media (max-width: 960px), (orientation: portrait) {
   .kiosk-header {
@@ -1372,8 +1404,7 @@ input {
     padding: 12px 14px;
   }
 
-  .start-layout,
-  .result-unified-layout {
+  .start-layout {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(0, 1fr) auto;
     gap: 12px;
@@ -1405,13 +1436,27 @@ input {
     min-width: 170px;
   }
 
+  /* 3단계는 세로 화면에서도 좌측 6 : 우측 4 좌우 2단 분할 유지 */
   .result-unified-layout {
-    grid-template-rows: minmax(0, 0.78fr) minmax(0, 1.22fr);
+    grid-template-columns: minmax(0, 6fr) minmax(0, 4fr);
+    gap: 12px;
+  }
+
+  .composite-stage {
+    padding: 8px;
   }
 
   .qr-stage-box {
-    width: 168px;
-    height: 168px;
-    padding: 10px;
+    width: clamp(132px, 18vh, 176px);
+    height: clamp(132px, 18vh, 176px);
+    padding: 8px;
+  }
+}
+
+/* 스마트폰 등 초소형 화면(600px 미만)에서만 상하 스택 */
+@media (max-width: 600px) {
+  .result-unified-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1.15fr) minmax(0, 0.85fr);
   }
 }
