@@ -17,7 +17,7 @@
      비워 두면 3단계 QR 영역에 설정 필요 안내가 표시됩니다(가짜 QR 미생성).
      (현장에서는 상단 '누림네컷' 로고를 5번 연속 터치해 입력할 수도 있습니다)
      ========================================================================= */
-  const GAS_WEBAPP_URL = ''; // 예: 'https://script.google.com/macros/s/AKfycb.../exec'
+  const GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbyNnYVKl0EnlGObxPCiNNM2n8bH3z8kxMbFTWZiIjqNnp2zqB-EkxT4RRWQmfMoFW96/exec';
   const GAS_STORAGE_KEY = 'nurim_4cut_gas_url_v1';
 
   const AUTO_RETURN_SECONDS = 90; // QR 생성 후 자동 홈 복귀 시간 (초)
