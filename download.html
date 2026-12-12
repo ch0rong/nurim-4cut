@@ -10,6 +10,7 @@
       --bg: #FAF7F2;
       --panel: #FFFFFF;
       --pink: #FFB8C8;
+      --pink-active: #F9A3B7;
       --pink-border: #F29AB0;
       --mint-tint: #ECF9F3;
       --mint-border: #8CD2B6;
@@ -148,27 +149,16 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      text-decoration: none;
     }
 
-    .btn-save:active {
+    .btn-save:active:not(:disabled) {
+      background: var(--pink-active);
       transform: scale(0.98);
     }
 
-    .btn-sub {
-      width: 100%;
-      min-height: 46px;
-      border-radius: 14px;
-      border: 2px solid var(--border);
-      background: var(--panel);
-      color: var(--ink-sub);
-      font-size: 14px;
-      font-weight: 800;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      text-decoration: none;
+    .btn-save:disabled {
+      opacity: 0.6;
+      cursor: wait;
     }
 
     .sub-help {
@@ -178,6 +168,29 @@
       text-align: center;
       line-height: 1.5;
       word-break: keep-all;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+      transform: translate(-50%, 16px);
+      opacity: 0;
+      pointer-events: none;
+      padding: 12px 20px;
+      border-radius: 999px;
+      background: rgba(32, 29, 28, 0.94);
+      color: #ffffff;
+      font-size: 13.5px;
+      font-weight: 700;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      max-width: 90vw;
+      text-align: center;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
     }
 
     .is-hidden {
@@ -193,8 +206,8 @@
     </div>
 
     <div class="tip-banner" id="tip-banner">
-      📸 아래 사진을 <strong>꾹 길게 누르면 [사진에 저장]</strong>으로<br />
-      내 휴대폰 앨범에 바로 저장할 수 있어요!
+      📸 아래 버튼을 누르거나 <strong>사진을 꾹 눌러 [사진에 저장]</strong>으로<br />
+      내 휴대폰 앨범에 저장해 보세요!
     </div>
 
     <div class="photo-card">
@@ -207,18 +220,16 @@
 
     <div class="actions">
       <button type="button" class="btn-save" id="btn-save-photo">
-        내 폰에 사진 저장하기
+        갤러리에 사진 저장하기
       </button>
-      <a class="btn-sub is-hidden" id="btn-drive-direct" href="#" rel="noopener">
-        원본 파일 직접 다운로드
-      </a>
     </div>
 
     <p class="sub-help" id="sub-help">
-      아이폰은 <strong>사진을 꾹 눌러 ‘사진에 저장’</strong>하거나,<br />
-      위 버튼을 눌러 공유창에서 <strong>‘이미지 저장’</strong>을 선택하면 사진첩에 저장돼요.
+      저장된 사진은 휴대폰 갤러리(사진첩)에서 바로 확인할 수 있어요.
     </p>
   </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
     (() => {
@@ -227,14 +238,43 @@
       const GAS_WEBAPP_URL =
         'https://script.google.com/macros/s/AKfycbyNnYVKl0EnlGObxPCiNNM2n8bH3z8kxMbFTWZiIjqNnp2zqB-EkxT4RRWQmfMoFW96/exec';
 
+      const isIOS =
+        /iP(hone|ad|od)/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
       const params = new URLSearchParams(window.location.search);
       const fileId = (params.get('id') || '').trim();
 
       const photoImg = document.getElementById('photo-img');
       const loadingBox = document.getElementById('loading-box');
       const loadingText = document.getElementById('loading-text');
+      const tipBanner = document.getElementById('tip-banner');
       const btnSave = document.getElementById('btn-save-photo');
-      const btnDriveDirect = document.getElementById('btn-drive-direct');
+      const subHelp = document.getElementById('sub-help');
+      const toast = document.getElementById('toast');
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('is-visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 2600);
+      }
+
+      // 기기(iOS vs Android)별 최적 안내 문구 적용
+      if (isIOS) {
+        tipBanner.innerHTML =
+          '📸 <strong>사진을 꾹 길게 누르기 → [사진에 저장]</strong>이 가장 빨라요!';
+        btnSave.textContent = '사진첩 저장 (공유창 → 이미지 저장)';
+        subHelp.innerHTML =
+          '아이폰은 보안 정책상 웹에서 사진첩 직행이 제한되어,<br /><strong>사진을 꾹 눌러 ‘사진에 저장’</strong>하거나 위 버튼 → <strong>‘이미지 저장’</strong>을 눌러주세요.';
+      } else {
+        tipBanner.innerHTML =
+          '📸 아래 <strong>[갤러리에 사진 저장하기]</strong> 버튼을 누르면 바로 저장돼요!';
+        btnSave.textContent = '갤러리에 사진 저장하기';
+        subHelp.textContent =
+          '버튼을 누르면 공유창 없이 휴대폰 갤러리(다운로드 폴더)에 바로 저장됩니다.';
+      }
 
       if (!fileId) {
         loadingText.textContent = '유효하지 않은 사진 링크입니다. QR코드를 다시 스캔해 주세요.';
@@ -243,8 +283,6 @@
       }
 
       const directDownloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
-      btnDriveDirect.href = directDownloadUrl;
-      btnDriveDirect.classList.remove('is-hidden');
 
       let imageBlob = null;
       let imageFileName = `nurim-4cut-${fileId.slice(0, 8)}.jpg`;
@@ -256,7 +294,7 @@
         loadingBox.classList.add('is-hidden');
       }
 
-      // 1) 우선 구글 이미지 CDN으로 빠르게 사진 표시 (아이폰/안드로이드 꾹 눌러 바로 앨범 저장 가능)
+      // 1) 구글 이미지 CDN으로 빠르게 사진 표시
       const candidates = [
         `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`,
         `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1800`,
@@ -266,7 +304,7 @@
       function tryNextImageCandidate() {
         if (imageBlob) return;
         if (candidateIdx >= candidates.length) {
-          loadingText.textContent = '미리보기를 불러오는 중입니다. 아래 버튼으로 저장할 수 있어요.';
+          loadingText.textContent = '사진을 불러오는 중입니다. 잠시만 기다려 주세요...';
           return;
         }
         const url = candidates[candidateIdx++];
@@ -279,16 +317,16 @@
       }
       tryNextImageCandidate();
 
-      // 2) Apps Script doGet(?id=...)에서 원본 Base64를 받아오면 원탭 사진첩 저장(Web Share API / Blob 다운로드) 활성화
-      async function prefetchOriginalBlob() {
+      // 2) Apps Script doGet(?id=...)로 원본 이미지 Blob 미리 확보 (CORS-safe)
+      const prefetchPromise = (async () => {
         try {
           const res = await fetch(`${GAS_WEBAPP_URL}?id=${encodeURIComponent(fileId)}`, {
             method: 'GET',
             redirect: 'follow',
           });
-          if (!res.ok) return;
+          if (!res.ok) return null;
           const json = await res.json();
-          if (!json || !json.ok || !json.imageBase64) return;
+          if (!json || !json.ok || !json.imageBase64) return null;
 
           const binary = atob(json.imageBase64);
           const bytes = new Uint8Array(binary.length);
@@ -301,15 +339,45 @@
           if (objectUrl) URL.revokeObjectURL(objectUrl);
           objectUrl = URL.createObjectURL(imageBlob);
           showPhotoSrc(objectUrl);
+          return imageBlob;
         } catch (_) {
-          // 구버전 Code.gs이거나 네트워크 오류 시 기본 미리보기/직접 다운로드로 폴백
+          return null;
         }
-      }
-      prefetchOriginalBlob();
+      })();
 
-      // 3) [내 폰에 사진 저장하기] 버튼 클릭 처리
+      function triggerBlobDownload() {
+        const url = objectUrl || URL.createObjectURL(imageBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = imageFileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast('✅ 사진이 저장되었어요! 갤러리에서 확인해 보세요.');
+      }
+
+      // 3) 저장 버튼 클릭 처리
       btnSave.addEventListener('click', async () => {
-        // iOS Safari 등에서 Web Share API(파일 공유 -> '이미지 저장') 지원 시 우선 호출
+        const prevText = btnSave.textContent;
+        if (!imageBlob) {
+          btnSave.disabled = true;
+          btnSave.textContent = '사진 저장 준비 중...';
+          await prefetchPromise;
+          btnSave.disabled = false;
+          btnSave.textContent = prevText;
+        }
+
+        // 안드로이드 / PC: 공유창 없이 바로 파일 다운로드 -> 갤러리 저장
+        if (!isIOS) {
+          if (imageBlob) {
+            triggerBlobDownload();
+            return;
+          }
+          window.location.href = directDownloadUrl;
+          return;
+        }
+
+        // 아이폰(iOS): Web Share API로 '이미지 저장' 공유 시트 열기
         if (imageBlob) {
           try {
             const file = new File([imageBlob], imageFileName, {
@@ -325,20 +393,12 @@
           } catch (err) {
             if (err && err.name === 'AbortError') return;
           }
-
-          // Android / PC: Blob 즉시 파일 다운로드
-          const url = objectUrl || URL.createObjectURL(imageBlob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = imageFileName;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          triggerBlobDownload();
           return;
         }
 
-        // Blob이 아직 준비되지 않은 경우 Google Drive 직접 다운로드로 이동
-        window.location.href = directDownloadUrl;
+        // Code.gs 미업데이트 등으로 Blob이 없을 때 안내
+        showToast('위 사진을 꾹 길게 눌러 [사진에 저장]을 선택해 주세요!');
       });
     })();
   </script>
