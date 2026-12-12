@@ -150,7 +150,6 @@
     },
     stepPills: Array.from(document.querySelectorAll('.step-pill')),
     btnBrandSecret: $('btn-brand-secret'),
-    btnHeaderReset: $('btn-header-reset'),
 
     // Step 1
     frameGrid: $('frame-grid'),
@@ -618,8 +617,6 @@
       pill.classList.toggle('is-active', idx === currentIdx);
       pill.classList.toggle('is-done', idx < currentIdx);
     });
-
-    dom.btnHeaderReset.classList.toggle('is-hidden', nextStep !== 'result');
 
     if (nextStep === 'start') {
       CameraManager.stop();
@@ -1431,7 +1428,7 @@
 
     const json = await res.json();
     if (!json || json.ok === false) {
-      throw new Error((json && json.error) || 'Google Drive 업로드 실패');
+      throw new Error((json && json.error) || 'QR코드 생성에 실패했어요.');
     }
 
     const fileId = json.fileId ? String(json.fileId).trim() : '';
@@ -1441,7 +1438,7 @@
       (fileId ? `https://drive.google.com/uc?export=download&id=${fileId}` : '');
 
     if (!downloadUrl) {
-      throw new Error('응답에 Google Drive 다운로드 URL이 없습니다.');
+      throw new Error('다운로드 링크를 불러오지 못했어요.');
     }
 
     return {
@@ -1463,9 +1460,9 @@
     hideAllQrOverlays();
 
     dom.qrLoadingOverlay.classList.remove('is-hidden');
-    dom.qrLoadingLabel.textContent = '1200×1800 이미지 합성 중...';
+    dom.qrLoadingLabel.textContent = '사진을 완성하고 있어요...';
     dom.qrStatusBadge.className = 'qr-status-badge';
-    dom.qrStatusBadge.textContent = '자동 생성 중';
+    dom.qrStatusBadge.textContent = 'QR 생성 중';
 
     await composeFinalCanvas(dom.compositeCanvas);
     if (runId !== state.uploadRunId || state.step !== 'result') return;
@@ -1485,7 +1482,7 @@
       return;
     }
 
-    dom.qrLoadingLabel.textContent = '구글 드라이브 업로드 중...';
+    dom.qrLoadingLabel.textContent = 'QR코드를 만들고 있어요...';
 
     try {
       const { qrUrl } = await uploadToGoogleAppsScript(dataUrl);
@@ -1810,8 +1807,6 @@
         }, 1200);
       }
     });
-
-    dom.btnHeaderReset.addEventListener('click', () => resetSession());
 
     // Step 1 -> Step 2 (풀스크린 촬영)
     dom.btnStartShoot.addEventListener('click', () => {
