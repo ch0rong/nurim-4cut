@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="누림네컷" />
+  <meta name="theme-color" content="#FAF7F2" />
+  <title>누림네컷 — 행사 포토부스 키오스크</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- qrcode.js CDN (오프라인/차단 시 app.js 내장 순수 JS QR 인코더로 자동 폴백) -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"
+    defer
+  ></script>
+</head>
+<body>
+  <div class="kiosk-app" id="kiosk-app">
+    <!-- 상단 고정 헤더 -->
+    <header class="kiosk-header">
+      <button
+        type="button"
+        class="brand-pill"
+        id="btn-brand-secret"
+        aria-label="누림네컷 포토부스"
+      >
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-title">누림네컷</span>
+        <span class="brand-sub">NURIM 4CUT</span>
+      </button>
+
+      <nav class="step-indicator" aria-label="진행 단계">
+        <div class="step-pill is-active" data-step="start">
+          <span class="step-num">1</span>
+          <span class="step-label">프레임 선택</span>
+        </div>
+        <div class="step-pill" data-step="capture">
+          <span class="step-num">2</span>
+          <span class="step-label">4컷 촬영</span>
+        </div>
+        <div class="step-pill" data-step="edit">
+          <span class="step-num">3</span>
+          <span class="step-label">보정 &amp; 합성</span>
+        </div>
+        <div class="step-pill" data-step="result">
+          <span class="step-num">4</span>
+          <span class="step-label">QR 다운로드</span>
+        </div>
+      </nav>
+
+      <div class="header-actions">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm is-hidden"
+          id="btn-header-reset"
+        >
+          처음으로
+        </button>
+      </div>
+    </header>
+
+    <!-- 메인 뷰포트 -->
+    <main class="kiosk-main">
+      <!-- ================= 1단계: 시작 & 프레임 선택 ================= -->
+      <section class="screen is-active" id="screen-start" aria-label="누림네컷 시작 및 프레임 선택">
+        <div class="start-layout">
+          <div class="start-frames-panel">
+            <div class="panel-heading">
+              <span class="eyebrow-tag">누림네컷 PHOTO BOOTH</span>
+              <h1>원하는 프레임을 골라주세요</h1>
+              <p class="panel-sub">마음에 드는 프레임을 터치한 뒤 ‘촬영 시작하기’를 눌러주세요.</p>
+            </div>
+
+            <div class="frame-grid" id="frame-grid" role="radiogroup" aria-label="프레임 목록">
+              <!-- app.js의 FRAMES 배열에서 자동 생성 -->
+            </div>
+          </div>
+
+          <aside class="start-cta-panel">
+            <div class="selected-preview-card">
+              <div class="selected-preview-stage" id="start-preview-stage">
+                <canvas
+                  id="start-preview-canvas"
+                  width="360"
+                  height="540"
+                  aria-label="선택한 프레임 미리보기"
+                ></canvas>
+              </div>
+              <div class="selected-meta">
+                <span class="meta-badge" id="start-frame-badge">크리스마스 에디션</span>
+                <h2 class="selected-frame-name" id="start-frame-name">크리스마스 레드</h2>
+                <p class="selected-frame-desc" id="start-frame-desc">
+                  따뜻한 레드 컬러와 트리·선물상자 장식이 돋보이는 4컷 프레임
+                </p>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-xl" id="btn-start-shoot">
+              <span>촬영 시작하기</span>
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </button>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ================= 2단계: 4컷 연속 촬영 & 손바닥 모션 감지 ================= -->
+      <section class="screen" id="screen-capture" aria-label="4컷 연속 촬영">
+        <div class="capture-wrapper">
+          <!-- 상단 모드 전환 바: 손바닥 자동 촬영 모드 vs 화면 터치 타이머 모드 -->
+          <div class="capture-mode-bar">
+            <div class="mode-switch-group" role="tablist" aria-label="촬영 방식 선택">
+              <button
+                type="button"
+                class="mode-tab is-active"
+                id="btn-mode-palm"
+                data-capture-mode="palm"
+                role="tab"
+                aria-selected="true"
+              >
+                <span class="mode-icon" aria-hidden="true">✋</span>
+                <span>손바닥 자동 촬영 모드</span>
+                <span class="mode-pill-state" id="palm-state-badge">ON</span>
+              </button>
+              <button
+                type="button"
+                class="mode-tab"
+                id="btn-mode-touch"
+                data-capture-mode="touch"
+                role="tab"
+                aria-selected="false"
+              >
+                <span class="mode-icon" aria-hidden="true">👆</span>
+                <span>화면 터치 타이머 모드</span>
+                <span class="mode-pill-state" id="touch-state-badge">3초/5초</span>
+              </button>
+            </div>
+
+            <div class="mode-bar-meta">
+              <span class="ai-status-pill" id="ai-status-pill">손바닥 인식 준비 중...</span>
+            </div>
+          </div>
+
+          <div class="capture-layout">
+            <!-- 카메라 뷰파인더 + 하단 4컷 썸네일 -->
+            <div class="capture-stage-col">
+              <div class="viewfinder-shell" id="viewfinder-shell">
+                <div class="viewfinder-frame">
+                  <!-- iOS Safari 인라인 재생 필수 속성 모두 적용 -->
+                  <video
+                    id="camera-video"
+                    playsinline
+                    webkit-playsinline
+                    muted
+                    autoplay
+                  ></video>
+
+                  <!-- 3:4 최종 프레임 크롭 가이드라인 -->
+                  <div class="crop-guide" aria-hidden="true">
+                    <div class="crop-corner tl"></div>
+                    <div class="crop-corner tr"></div>
+                    <div class="crop-corner bl"></div>
+                    <div class="crop-corner br"></div>
+                  </div>
+
+                  <!-- 상단 상태 뱃지 -->
+                  <div class="viewfinder-top-bar">
+                    <span class="vf-pill" id="capture-status-pill">준비 완료 · 0 / 4 컷</span>
+                    <span class="vf-pill vf-pill-frame" id="capture-frame-pill">크리스마스 레드</span>
+                  </div>
+
+                  <!-- 손바닥(Open_Palm) 0.6초 감지 진행 HUD -->
+                  <div class="palm-hud" id="palm-hud" aria-live="polite">
+                    <div class="palm-hud-text" id="palm-hud-text">
+                      ✋ 카메라에 손바닥을 펴서 보여주면 자동 촬영이 시작돼요
+                    </div>
+                    <div class="palm-progress-track">
+                      <div class="palm-progress-fill" id="palm-progress-fill"></div>
+                    </div>
+                  </div>
+
+                  <!-- 대형 카운트다운 오버레이 -->
+                  <div class="countdown-overlay is-hidden" id="countdown-overlay" aria-live="assertive">
+                    <div class="countdown-circle">
+                      <span class="countdown-number" id="countdown-number">3</span>
+                    </div>
+                    <p class="countdown-hint" id="countdown-hint">카메라를 보고 웃어주세요!</p>
+                  </div>
+
+                  <!-- 카메라 권한 오류 / 데스크톱 테스트 폴백 -->
+                  <div class="camera-fallback is-hidden" id="camera-fallback">
+                    <div class="fallback-card">
+                      <div class="fallback-icon" aria-hidden="true">📷</div>
+                      <h2 id="camera-error-title">카메라 권한이 필요해요</h2>
+                      <p id="camera-error-desc">
+                        Safari 팝업에서 카메라 접근을 허용하거나 HTTPS 환경에서 접속해 주세요.
+                      </p>
+                      <div class="fallback-actions">
+                        <button type="button" class="btn btn-primary" id="btn-retry-camera">
+                          카메라 다시 연결
+                        </button>
+                        <button type="button" class="btn btn-secondary" id="btn-demo-camera">
+                          샘플 모드로 테스트
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 하단 4컷 썸네일 트레이 (터치 시 개별 재촬영) -->
+              <div class="thumb-tray" aria-label="촬영된 4컷 목록">
+                <div class="thumb-tray-header">
+                  <span class="thumb-tray-title">촬영된 4컷</span>
+                  <span class="thumb-tray-tip" id="thumb-tray-tip">
+                    촬영 후 마음에 안 드는 컷을 터치하면 그 컷만 개별 재촬영돼요
+                  </span>
+                </div>
+                <div class="thumb-grid" id="thumb-grid">
+                  <button type="button" class="thumb-slot" data-index="0" disabled>
+                    <span class="thumb-index">1</span>
+                    <img class="thumb-img is-hidden" alt="1번 컷" />
+                    <span class="thumb-placeholder">1컷 대기</span>
+                    <span class="thumb-retake-tag is-hidden">재촬영</span>
+                  </button>
+                  <button type="button" class="thumb-slot" data-index="1" disabled>
+                    <span class="thumb-index">2</span>
+                    <img class="thumb-img is-hidden" alt="2번 컷" />
+                    <span class="thumb-placeholder">2컷 대기</span>
+                    <span class="thumb-retake-tag is-hidden">재촬영</span>
+                  </button>
+                  <button type="button" class="thumb-slot" data-index="2" disabled>
+                    <span class="thumb-index">3</span>
+                    <img class="thumb-img is-hidden" alt="3번 컷" />
+                    <span class="thumb-placeholder">3컷 대기</span>
+                    <span class="thumb-retake-tag is-hidden">재촬영</span>
+                  </button>
+                  <button type="button" class="thumb-slot" data-index="3" disabled>
+                    <span class="thumb-index">4</span>
+                    <img class="thumb-img is-hidden" alt="4번 컷" />
+                    <span class="thumb-placeholder">4컷 대기</span>
+                    <span class="thumb-retake-tag is-hidden">재촬영</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 우측 컨트롤 패널 -->
+            <aside class="capture-control-col">
+              <div class="control-card">
+                <h2 class="control-title">카운트다운 타이머</h2>
+                <div class="segmented-group" role="radiogroup" aria-label="타이머 선택">
+                  <button
+                    type="button"
+                    class="seg-btn is-active"
+                    data-timer="3"
+                    aria-checked="true"
+                  >
+                    3초
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-btn"
+                    data-timer="5"
+                    aria-checked="false"
+                  >
+                    5초
+                  </button>
+                </div>
+              </div>
+
+              <div class="control-card">
+                <h2 class="control-title">셔터 효과음</h2>
+                <button type="button" class="toggle-pill is-on" id="btn-sound-toggle" aria-pressed="true">
+                  <span class="toggle-dot"></span>
+                  <span id="sound-toggle-label">효과음 켜짐</span>
+                </button>
+              </div>
+
+              <div class="capture-actions">
+                <button type="button" class="btn btn-primary btn-xl" id="btn-shoot-trigger">
+                  4컷 자동 촬영 시작
+                </button>
+
+                <button type="button" class="btn btn-accent btn-xl is-hidden" id="btn-to-edit">
+                  <span>프레임 합성하기</span>
+                  <span class="btn-arrow" aria-hidden="true">→</span>
+                </button>
+
+                <button type="button" class="btn btn-secondary btn-lg is-hidden" id="btn-retake-all">
+                  전체 다시 찍기
+                </button>
+
+                <button type="button" class="btn btn-ghost btn-lg" id="btn-back-to-start">
+                  ← 프레임 다시 고르기
+                </button>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 3단계: 프레임 합성 및 보정 ================= -->
+      <section class="screen" id="screen-edit" aria-label="프레임 합성 및 보정">
+        <div class="edit-layout">
+          <div class="edit-preview-col">
+            <div class="composite-stage">
+              <canvas
+                id="composite-canvas"
+                width="1200"
+                height="1800"
+                aria-label="합성된 누림네컷 미리보기"
+              ></canvas>
+            </div>
+          </div>
+
+          <aside class="edit-control-col">
+            <div class="panel-heading compact">
+              <span class="eyebrow-tag">STEP 03</span>
+              <h1>필터와 프레임을 다듬어 보세요</h1>
+              <p class="panel-sub">필터는 4컷 사진에만 적용되며 프레임 로고와 색상은 그대로 유지돼요.</p>
+            </div>
+
+            <div class="control-card">
+              <h2 class="control-title">사진 필터</h2>
+              <div class="filter-grid" id="filter-grid" role="radiogroup" aria-label="필터 선택">
+                <button type="button" class="filter-btn is-active" data-filter="original">
+                  <span class="filter-swatch swatch-original"></span>
+                  <span class="filter-name">기본</span>
+                  <span class="filter-desc">선명한 원본</span>
+                </button>
+                <button type="button" class="filter-btn" data-filter="bright">
+                  <span class="filter-swatch swatch-bright"></span>
+                  <span class="filter-name">뽀샤시 밝게</span>
+                  <span class="filter-desc">화사한 톤업</span>
+                </button>
+                <button type="button" class="filter-btn" data-filter="bw">
+                  <span class="filter-swatch swatch-bw"></span>
+                  <span class="filter-name">흑백 감성</span>
+                  <span class="filter-desc">필름 모노톤</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="control-card">
+              <h2 class="control-title">프레임 빠른 변경</h2>
+              <div class="quick-frame-row" id="quick-frame-row">
+                <!-- app.js에서 자동 채움 -->
+              </div>
+            </div>
+
+            <div class="control-card row-between">
+              <div>
+                <h2 class="control-title no-margin">하단 날짜 스탬프</h2>
+                <p class="control-hint">기본 파스텔 프레임 하단에 오늘 날짜를 표시해요</p>
+              </div>
+              <button type="button" class="toggle-pill is-on" id="btn-date-toggle" aria-pressed="true">
+                <span class="toggle-dot"></span>
+                <span id="date-toggle-label">표시</span>
+              </button>
+            </div>
+
+            <div class="edit-actions">
+              <button type="button" class="btn btn-primary btn-xl" id="btn-finish-edit">
+                <span>QR코드 만들기</span>
+                <span class="btn-arrow" aria-hidden="true">→</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-lg" id="btn-back-to-capture">
+                ← 사진 다시 찍기
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ================= 4단계: QR코드 전용 다운로드 & 90초 자동 홈 복귀 ================= -->
+      <section class="screen" id="screen-result" aria-label="QR코드 다운로드">
+        <div class="result-layout">
+          <!-- 좌측: 완성된 누림네컷 미리보기 (기기 저장 없음) -->
+          <div class="result-preview-col">
+            <div class="result-photo-stage">
+              <img
+                id="result-image"
+                alt="완성된 누림네컷 사진"
+                draggable="false"
+              />
+            </div>
+          </div>
+
+          <!-- 우측(중앙 포커스): 대형 QR코드 전용 패널 + 90초 자동 복귀 타이머 -->
+          <aside class="result-qr-col">
+            <div class="qr-hero-card">
+              <div class="qr-hero-top">
+                <span class="eyebrow-tag">STEP 04 · QR 전용 다운로드</span>
+                <span class="qr-mode-badge" id="qr-mode-badge">업로드 준비 중</span>
+              </div>
+
+              <h1 class="qr-hero-title">휴대폰 카메라로 스캔하세요</h1>
+              <p class="qr-hero-sub" id="qr-status-text">
+                완성된 누림네컷을 클라우드로 안전하게 전송하고 있어요...
+              </p>
+
+              <!-- 큼직한 중앙 QR코드 스테이지 -->
+              <div class="qr-stage-box">
+                <div class="qr-render-target" id="qr-render-target" aria-label="스마트폰 다운로드 QR코드"></div>
+                <canvas id="qr-fallback-canvas" class="is-hidden" width="260" height="260" aria-label="스마트폰 다운로드 QR코드"></canvas>
+
+                <div class="qr-loading-overlay" id="qr-loading">
+                  <div class="qr-spinner" aria-hidden="true"></div>
+                  <span id="qr-loading-label">QR코드 생성 중...</span>
+                </div>
+
+                <div class="qr-error-overlay is-hidden" id="qr-error-box">
+                  <p id="qr-error-msg">전송에 실패했어요. 다시 시도해 주세요.</p>
+                  <button type="button" class="btn btn-accent btn-md" id="btn-retry-upload">
+                    QR 다시 만들기
+                  </button>
+                </div>
+              </div>
+
+              <!-- 90초 자동 홈 복귀 카운트다운 배너 -->
+              <div class="auto-return-box" id="auto-return-box">
+                <div class="auto-return-text-row">
+                  <span class="auto-return-label" id="auto-return-text">
+                    90초 후 첫 화면으로 자동 이동합니다
+                  </span>
+                </div>
+                <div class="auto-return-track">
+                  <div class="auto-return-bar" id="auto-return-bar"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="result-footer-actions">
+              <button type="button" class="btn btn-primary btn-xl" id="btn-reset-all">
+                완료 (처음으로)
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <!-- 셔터 플래시 효과 레이어 -->
+    <div class="shutter-flash" id="shutter-flash" aria-hidden="true"></div>
+
+    <!-- 토스트 알림 -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <!-- 운영자용 Google Apps Script 웹앱 URL 설정 모달 (헤더 로고 5회 연속 터치로 열기) -->
+    <div class="modal-backdrop is-hidden" id="modal-operator" role="dialog" aria-modal="true" aria-labelledby="modal-operator-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 id="modal-operator-title">운영자 설정 — Google Apps Script 연동</h2>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-close-operator">닫기</button>
+        </div>
+        <p class="modal-desc">
+          배포한 Google Apps Script 웹앱 URL(<code>https://script.google.com/macros/s/.../exec</code>)을 입력하면 4단계에서 Google Drive 다운로드 QR코드가 자동 생성됩니다. 비워 두면 테스트 더미 모드로 동작합니다.
+        </p>
+
+        <div class="form-field">
+          <label for="input-gas-url">GAS_WEBAPP_URL</label>
+          <input
+            type="url"
+            id="input-gas-url"
+            class="input-field"
+            placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+          />
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary btn-lg" id="btn-save-operator">
+            URL 저장하기
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
