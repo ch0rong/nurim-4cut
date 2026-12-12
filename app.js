@@ -188,8 +188,6 @@
     qrStatusBadge: $('qr-status-badge'),
     qrRenderTarget: $('qr-render-target'),
     qrFallbackCanvas: $('qr-fallback-canvas'),
-    qrIdleOverlay: $('qr-idle-overlay'),
-    qrIdleText: $('qr-idle-text'),
     qrLoadingOverlay: $('qr-loading-overlay'),
     qrLoadingLabel: $('qr-loading-label'),
     qrConfigOverlay: $('qr-config-overlay'),
@@ -198,7 +196,6 @@
     qrErrorMsg: $('qr-error-msg'),
     btnRetryUpload: $('btn-retry-upload'),
     qrGuideText: $('qr-guide-text'),
-    btnGenerateQr: $('btn-generate-qr'),
     autoReturnText: $('auto-return-text'),
     autoReturnBar: $('auto-return-bar'),
     btnRetakeAll: $('btn-retake-all'),
@@ -604,6 +601,7 @@
 
   function goToStep(nextStep) {
     cancelActiveCapture();
+    cancelPendingAutoQr();
     PalmGestureEngine.stopLoop();
     stopAutoReturnTimer();
     state.step = nextStep;
@@ -641,7 +639,7 @@
       renderQuickFrameChips();
       updateFilterButtonsUI();
       renderCompositePreview();
-      resetQrPanelToInitial();
+      scheduleAutoQrUpload(0);
     }
   }
 
@@ -1239,8 +1237,18 @@
   }
 
   /* =========================================================================
-     12. STEP 3: REAL GOOGLE DRIVE QR UPLOAD & 90s AUTO HOME RETURN
+     12. STEP 3: AUTOMATIC GOOGLE DRIVE QR UPLOAD & 90s AUTO HOME RETURN
      ========================================================================= */
+  let autoQrDebounceHandle = null;
+
+  function cancelPendingAutoQr() {
+    if (autoQrDebounceHandle !== null) {
+      clearTimeout(autoQrDebounceHandle);
+      autoQrDebounceHandle = null;
+    }
+    state.uploadRunId += 1;
+  }
+
   function clearQrDisplay() {
     dom.qrRenderTarget.innerHTML = '';
     dom.qrFallbackCanvas.classList.add('is-hidden');
@@ -1249,7 +1257,6 @@
   }
 
   function hideAllQrOverlays() {
-    dom.qrIdleOverlay.classList.add('is-hidden');
     dom.qrLoadingOverlay.classList.add('is-hidden');
     dom.qrConfigOverlay.classList.add('is-hidden');
     dom.qrErrorOverlay.classList.add('is-hidden');
@@ -1285,44 +1292,60 @@
     }, 1000);
   }
 
-  function resetQrPanelToInitial(staleMessage = '') {
-    state.uploadRunId += 1;
+  function showUnconfiguredQrState() {
+    cancelPendingAutoQr();
     stopAutoReturnTimer();
     clearQrDisplay();
     hideAllQrOverlays();
 
-    dom.autoReturnText.textContent = 'QR 생성 후 90초 뒤 첫 화면으로 자동 이동';
+    state.qrState = 'unconfigured';
+    dom.qrConfigOverlay.classList.remove('is-hidden');
+    dom.qrStatusBadge.className = 'qr-status-badge is-warn';
+    dom.qrStatusBadge.textContent = '연동 설정 필요';
+    dom.qrGuideText.textContent =
+      '구글 드라이브 연동 URL(GAS_WEBAPP_URL) 설정이 필요합니다. 상단 로고를 5번 연속 터치하거나 위 버튼으로 URL을 입력해 주세요.';
+    dom.autoReturnText.textContent = '연동 URL 설정 후 자동 QR 생성이 시작됩니다';
     dom.autoReturnBar.style.width = '100%';
-    dom.btnGenerateQr.disabled = false;
+  }
 
-    const hasGasUrl = Boolean(getGasWebappUrl());
-    if (!hasGasUrl) {
-      state.qrState = 'unconfigured';
-      dom.qrConfigOverlay.classList.remove('is-hidden');
-      dom.qrStatusBadge.className = 'qr-status-badge is-warn';
-      dom.qrStatusBadge.textContent = '연동 설정 필요';
-      dom.qrGuideText.textContent =
-        '구글 드라이브 연동 URL(GAS_WEBAPP_URL) 설정이 필요합니다. 상단 로고를 5번 연속 터치하거나 왼쪽 버튼으로 URL을 입력해 주세요.';
-      dom.btnGenerateQr.textContent = '연동 URL 설정하기';
+  function scheduleAutoQrUpload(delayMs = 0) {
+    cancelPendingAutoQr();
+    stopAutoReturnTimer();
+
+    if (!getGasWebappUrl()) {
+      showUnconfiguredQrState();
       return;
     }
 
-    state.qrState = 'idle';
-    dom.qrIdleOverlay.classList.remove('is-hidden');
-    dom.qrIdleText.innerHTML =
-      staleMessage || '프레임·필터를 고른 뒤<br /><strong>QR코드 만들기</strong>를 눌러주세요';
+    clearQrDisplay();
+    hideAllQrOverlays();
+    state.qrState = 'loading';
+    dom.qrLoadingOverlay.classList.remove('is-hidden');
+    dom.qrLoadingLabel.textContent =
+      delayMs > 0 ? '변경된 디자인으로 QR 다시 생성 중...' : '자동으로 QR코드를 생성하고 있어요...';
     dom.qrStatusBadge.className = 'qr-status-badge';
-    dom.qrStatusBadge.textContent = '발급 대기';
+    dom.qrStatusBadge.textContent = '자동 생성 중';
     dom.qrGuideText.textContent =
-      '프레임과 필터를 확정하고 아래 버튼을 누르면 휴대폰으로 바로 저장할 수 있는 QR코드가 생성돼요.';
-    dom.btnGenerateQr.textContent = staleMessage ? '새 QR코드 만들기' : 'QR코드 만들기';
+      '잠시만 기다려 주세요! 프레임·필터를 바꾸면 QR코드도 자동으로 갱신돼요.';
+    dom.autoReturnText.textContent = 'QR 생성 후 90초 뒤 첫 화면으로 자동 이동';
+    dom.autoReturnBar.style.width = '100%';
+
+    if (delayMs <= 0) {
+      generateRealQrCode();
+    } else {
+      autoQrDebounceHandle = setTimeout(() => {
+        autoQrDebounceHandle = null;
+        if (state.step === 'result') {
+          generateRealQrCode();
+        }
+      }, delayMs);
+    }
   }
 
   function onEditOptionsChanged() {
-    if (state.qrState === 'ready' || state.qrState === 'loading' || state.qrState === 'error') {
-      resetQrPanelToInitial(
-        '프레임·필터가 변경되었어요.<br /><strong>새 QR코드 만들기</strong>를 눌러주세요'
-      );
+    if (state.step === 'result') {
+      // 빠른 연속 탭 시 마지막 선택만 1회 업로드되도록 0.7초 디바운스 후 자동 QR 갱신
+      scheduleAutoQrUpload(700);
     }
   }
 
@@ -1333,8 +1356,8 @@
       try {
         new window.QRCode(dom.qrRenderTarget, {
           text: url,
-          width: 210,
-          height: 210,
+          width: 220,
+          height: 220,
           colorDark: '#2E2927',
           colorLight: '#FFFFFF',
           correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0,
@@ -1363,9 +1386,22 @@
     return `nurim-4cut-${stamp}.jpg`;
   }
 
+  function buildMobileSavePageUrl(fileId, fallbackDownloadUrl) {
+    if (fileId && /^https?:$/i.test(window.location.protocol)) {
+      try {
+        const pageUrl = new URL('./download.html', window.location.href);
+        pageUrl.searchParams.set('id', fileId);
+        return pageUrl.href;
+      } catch (_) {
+        // 폴백 사용
+      }
+    }
+    return fallbackDownloadUrl;
+  }
+
   /**
    * Google Apps Script(Code.gs)로 완성된 1200×1800 이미지 POST 업로드
-   * - 반환된 https://drive.google.com/uc?export=download&id=... 링크를 그대로 QR로 생성
+   * - 반환된 fileId로 스마트폰 전용 사진 저장 페이지(download.html?id=...) QR 링크 생성
    */
   async function uploadToGoogleAppsScript(dataUrl) {
     const endpoint = getGasWebappUrl();
@@ -1398,24 +1434,25 @@
       throw new Error((json && json.error) || 'Google Drive 업로드 실패');
     }
 
+    const fileId = json.fileId ? String(json.fileId).trim() : '';
     const downloadUrl =
       json.downloadUrl ||
       json.qrUrl ||
-      (json.fileId ? `https://drive.google.com/uc?export=download&id=${json.fileId}` : '');
+      (fileId ? `https://drive.google.com/uc?export=download&id=${fileId}` : '');
 
     if (!downloadUrl) {
       throw new Error('응답에 Google Drive 다운로드 URL이 없습니다.');
     }
 
-    return downloadUrl;
+    return {
+      fileId,
+      qrUrl: buildMobileSavePageUrl(fileId, downloadUrl),
+    };
   }
 
   async function generateRealQrCode() {
-    // GAS_WEBAPP_URL 미설정 시 가짜 QR 대신 명확한 설정 필요 안내 표시
     if (!getGasWebappUrl()) {
-      resetQrPanelToInitial();
-      showToast('구글 드라이브 연동 URL(GAS_WEBAPP_URL) 설정이 필요합니다.');
-      openOperatorModal();
+      showUnconfiguredQrState();
       return;
     }
 
@@ -1428,12 +1465,10 @@
     dom.qrLoadingOverlay.classList.remove('is-hidden');
     dom.qrLoadingLabel.textContent = '1200×1800 이미지 합성 중...';
     dom.qrStatusBadge.className = 'qr-status-badge';
-    dom.qrStatusBadge.textContent = '업로드 중';
-    dom.btnGenerateQr.disabled = true;
-    dom.btnGenerateQr.textContent = 'QR 생성 중...';
+    dom.qrStatusBadge.textContent = '자동 생성 중';
 
     await composeFinalCanvas(dom.compositeCanvas);
-    if (runId !== state.uploadRunId) return;
+    if (runId !== state.uploadRunId || state.step !== 'result') return;
 
     let dataUrl = '';
     try {
@@ -1447,32 +1482,28 @@
         '로컬 file:// 환경에서는 내보낼 수 없습니다. GitHub Pages(HTTPS)에서 실행해 주세요.';
       dom.qrStatusBadge.className = 'qr-status-badge is-error';
       dom.qrStatusBadge.textContent = '변환 오류';
-      dom.btnGenerateQr.disabled = false;
-      dom.btnGenerateQr.textContent = 'QR코드 다시 만들기';
       return;
     }
 
     dom.qrLoadingLabel.textContent = '구글 드라이브 업로드 중...';
 
     try {
-      const downloadUrl = await uploadToGoogleAppsScript(dataUrl);
-      if (runId !== state.uploadRunId) return;
+      const { qrUrl } = await uploadToGoogleAppsScript(dataUrl);
+      if (runId !== state.uploadRunId || state.step !== 'result') return;
 
-      renderQrCode(downloadUrl);
+      renderQrCode(qrUrl);
       hideAllQrOverlays();
       state.qrState = 'ready';
 
       dom.qrStatusBadge.className = 'qr-status-badge is-live';
-      dom.qrStatusBadge.textContent = '다운로드 준비 완료';
+      dom.qrStatusBadge.textContent = '스캔 가능';
       dom.qrGuideText.textContent =
-        '휴대폰 기본 카메라로 QR코드를 스캔하면 방금 찍은 누림네컷을 바로 저장할 수 있어요!';
-      dom.btnGenerateQr.disabled = false;
-      dom.btnGenerateQr.textContent = 'QR코드 다시 만들기';
+        '휴대폰 카메라로 QR을 스캔한 뒤 사진을 꾹 누르거나 저장 버튼을 눌러 앨범에 저장하세요!';
 
       // QR코드가 표시된 순간부터 90초 자동 홈 복귀 시작
       startAutoReturnTimer();
     } catch (err) {
-      if (runId !== state.uploadRunId) return;
+      if (runId !== state.uploadRunId || state.step !== 'result') return;
       console.error('[GAS Upload Error]', err);
       state.qrState = 'error';
       hideAllQrOverlays();
@@ -1480,8 +1511,6 @@
       dom.qrErrorMsg.textContent = `업로드 실패: ${err.message}`;
       dom.qrStatusBadge.className = 'qr-status-badge is-error';
       dom.qrStatusBadge.textContent = '업로드 실패';
-      dom.btnGenerateQr.disabled = false;
-      dom.btnGenerateQr.textContent = 'QR코드 다시 만들기';
     }
   }
 
@@ -1489,7 +1518,7 @@
      13. SESSION RESET (90초 자동 복귀 및 완료 버튼)
      ========================================================================= */
   function resetSession(toastMessage = '첫 화면으로 돌아왔어요.') {
-    state.uploadRunId += 1;
+    cancelPendingAutoQr();
     stopAutoReturnTimer();
     cancelActiveCapture();
     PalmGestureEngine.stopLoop();
@@ -1831,9 +1860,8 @@
       });
     });
 
-    // Step 3: QR코드 만들기 / 재시도 / 설정 열기 / 다시 찍기 / 완료
-    dom.btnGenerateQr.addEventListener('click', () => generateRealQrCode());
-    dom.btnRetryUpload.addEventListener('click', () => generateRealQrCode());
+    // Step 3: 오류 시 재시도 / 설정 열기 / 다시 찍기 / 완료
+    dom.btnRetryUpload.addEventListener('click', () => scheduleAutoQrUpload(0));
     dom.btnOpenOperatorInline.addEventListener('click', () => openOperatorModal());
 
     dom.btnRetakeAll.addEventListener('click', () => {
@@ -1855,7 +1883,7 @@
       closeOperatorModal();
       showToast('GAS_WEBAPP_URL이 저장되었어요.');
       if (state.step === 'result') {
-        resetQrPanelToInitial();
+        scheduleAutoQrUpload(0);
       }
     });
 

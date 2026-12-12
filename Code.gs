@@ -19,15 +19,56 @@ var DRIVE_FOLDER_ID = '';
 var AUTO_FOLDER_NAME = '누림네컷_업로드';
 
 /**
- * 배포 상태 확인용 GET 엔드포인트
+ * 배포 상태 확인 및 download.html용 원본 이미지 조회 GET 엔드포인트
+ * - 파라미터 없음: 서버 상태(ready) 반환
+ * - ?id=<FILE_ID>: 링크 공유된 누림네컷 이미지 Base64 반환 (아이폰/안드로이드 원탭 앨범 저장용)
  */
-function doGet() {
-  return buildJsonResponse({
-    ok: true,
-    service: '누림네컷 (NURIM 4CUT) Uploader',
-    status: 'ready',
-    timestamp: new Date().toISOString(),
-  });
+function doGet(e) {
+  try {
+    var fileId = e && e.parameter && e.parameter.id ? String(e.parameter.id).trim() : '';
+    if (fileId) {
+      var file = DriveApp.getFileById(fileId);
+      var access = file.getSharingAccess();
+      if (
+        access !== DriveApp.Access.ANYONE_WITH_LINK &&
+        access !== DriveApp.Access.ANYONE
+      ) {
+        return buildJsonResponse({
+          ok: false,
+          error: '공개 공유된 이미지가 아닙니다.',
+        });
+      }
+
+      var blob = file.getBlob();
+      var mimeType = blob.getContentType() || 'image/jpeg';
+      if (mimeType.indexOf('image/') !== 0) {
+        return buildJsonResponse({
+          ok: false,
+          error: '이미지 파일이 아닙니다.',
+        });
+      }
+
+      return buildJsonResponse({
+        ok: true,
+        fileId: fileId,
+        fileName: file.getName(),
+        mimeType: mimeType,
+        imageBase64: Utilities.base64Encode(blob.getBytes()),
+      });
+    }
+
+    return buildJsonResponse({
+      ok: true,
+      service: '누림네컷 (NURIM 4CUT) Uploader',
+      status: 'ready',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    return buildJsonResponse({
+      ok: false,
+      error: err && err.message ? err.message : String(err),
+    });
+  }
 }
 
 /**

@@ -239,11 +239,11 @@
               </div>
             </div>
 
-            <!-- 3) QR코드 발급 영역 + 90초 자동 복귀 타이머 -->
+            <!-- 3) QR코드 자동 발급 영역 + 90초 자동 복귀 타이머 -->
             <div class="control-card qr-panel-card">
               <div class="qr-panel-header">
                 <h2 class="control-title no-margin">3. QR코드 다운로드</h2>
-                <span class="qr-status-badge" id="qr-status-badge">발급 대기</span>
+                <span class="qr-status-badge" id="qr-status-badge">자동 생성 중</span>
               </div>
 
               <div class="qr-body-row">
@@ -258,16 +258,10 @@
                     aria-label="다운로드 QR코드"
                   ></canvas>
 
-                  <!-- 발급 전 대기 안내 -->
-                  <div class="qr-overlay" id="qr-idle-overlay">
-                    <span class="qr-overlay-icon" aria-hidden="true">📱</span>
-                    <p id="qr-idle-text">프레임·필터를 고른 뒤<br /><strong>QR코드 만들기</strong>를 눌러주세요</p>
-                  </div>
-
                   <!-- 업로드 중 로딩 -->
-                  <div class="qr-overlay is-hidden" id="qr-loading-overlay">
+                  <div class="qr-overlay" id="qr-loading-overlay">
                     <div class="qr-spinner" aria-hidden="true"></div>
-                    <p id="qr-loading-label">구글 드라이브 업로드 중...</p>
+                    <p id="qr-loading-label">자동으로 QR코드를 생성하고 있어요...</p>
                   </div>
 
                   <!-- GAS_WEBAPP_URL 미설정 안내 (가짜 QR 표시 안 함) -->
@@ -290,15 +284,11 @@
                   </div>
                 </div>
 
-                <!-- 우측 안내 + QR 생성 버튼 + 90초 타이머 -->
+                <!-- 안내 + 90초 타이머 -->
                 <div class="qr-action-col">
                   <p class="qr-guide-text" id="qr-guide-text">
-                    프레임과 필터를 확정하고 아래 버튼을 누르면 휴대폰으로 바로 저장할 수 있는 QR코드가 생성돼요.
+                    프레임이나 필터를 바꾸면 QR코드도 자동으로 다시 만들어져요.
                   </p>
-
-                  <button type="button" class="btn btn-primary btn-lg" id="btn-generate-qr">
-                    QR코드 만들기
-                  </button>
 
                   <!-- 90초 자동 홈 복귀 카운트다운 -->
                   <div class="auto-return-box" id="auto-return-box">

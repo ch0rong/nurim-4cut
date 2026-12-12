@@ -1102,8 +1102,8 @@ input {
 
 .qr-stage-box {
   position: relative;
-  width: clamp(148px, 21vh, 196px);
-  height: clamp(148px, 21vh, 196px);
+  width: clamp(168px, 25vh, 224px);
+  height: clamp(168px, 25vh, 224px);
   padding: 10px;
   border-radius: var(--radius-md);
   border: 3px solid var(--pastel-pink-border);
@@ -1447,8 +1447,8 @@ input {
   }
 
   .qr-stage-box {
-    width: clamp(132px, 18vh, 176px);
-    height: clamp(132px, 18vh, 176px);
+    width: clamp(152px, 21vh, 196px);
+    height: clamp(152px, 21vh, 196px);
     padding: 8px;
   }
 }
